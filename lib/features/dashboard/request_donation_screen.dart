@@ -1,0 +1,232 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../core/enums.dart';
+import '../../core/formatting.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../domain/models/user.dart';
+import '../../styles/app_styles.dart';
+
+class RequestDonationScreen extends ConsumerStatefulWidget {
+  const RequestDonationScreen({super.key, required this.user});
+
+  final AppUser user;
+
+  @override
+  ConsumerState<RequestDonationScreen> createState() =>
+      _RequestDonationScreenState();
+}
+
+class _RequestDonationScreenState
+    extends ConsumerState<RequestDonationScreen> {
+  final _titleCtrl = TextEditingController();
+  final _quantityCtrl = TextEditingController(text: '10');
+  final _unitCtrl = TextEditingController(text: 'items');
+  final _descriptionCtrl = TextEditingController();
+  ItemCategory _category = ItemCategory.food;
+  Urgency _urgency = Urgency.normal;
+  DateTime? _neededBy;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _quantityCtrl.dispose();
+    _unitCtrl.dispose();
+    _descriptionCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final ngoId = widget.user.ngoId;
+    if (ngoId == null) {
+      showMessage(context, 'No NGO profile is linked to this account.');
+      return;
+    }
+    if (_titleCtrl.text.trim().isEmpty) {
+      showMessage(context, 'Give the request a short title.');
+      return;
+    }
+    final quantity = int.tryParse(_quantityCtrl.text.trim()) ?? 0;
+    if (quantity <= 0) {
+      showMessage(context, 'Quantity must be greater than zero.');
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(ngoRepositoryProvider)
+          .createRequest(
+            ngoId: ngoId,
+            title: _titleCtrl.text,
+            category: _category,
+            description: _descriptionCtrl.text,
+            quantityRequested: quantity,
+            unit: _unitCtrl.text,
+            urgency: _urgency,
+            neededBy: _neededBy,
+            actorId: widget.user.id,
+          );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showMessage(context, 'Request published to the Donify community.');
+    } catch (error) {
+      if (mounted) showError(context, error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _pickNeededBy() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now().add(const Duration(days: 3)),
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 180)),
+    );
+    if (picked != null) setState(() => _neededBy = picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Request support',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.amber,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.amberBorder),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.timer_outlined, color: AppColors.amberText),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Urgent requests are matched first. Donors see your request with clear reasons when their item fits.',
+                    style: TextStyle(
+                      color: AppColors.amberText,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+          const Text(
+            'What does your community need?',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _titleCtrl,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'Request title',
+              hintText: 'e.g. Meal boxes for the weekend kitchen',
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text('Category', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          CategoryChips(
+            selected: _category,
+            onSelected: (category) => setState(() => _category = category),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _quantityCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Quantity'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _unitCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Unit',
+                    hintText: 'items / boxes',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<Urgency>(
+            initialValue: _urgency,
+            decoration: const InputDecoration(labelText: 'Urgency'),
+            items: [
+              for (final urgency in Urgency.values)
+                DropdownMenuItem(
+                  value: urgency,
+                  child: Text('${urgency.label} urgency'),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) setState(() => _urgency = value);
+            },
+          ),
+          const SizedBox(height: 14),
+          InkWell(
+            onTap: _pickNeededBy,
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Needed by',
+                prefixIcon: Icon(Icons.event_outlined),
+              ),
+              child: Text(
+                _neededBy == null ? 'Select a date' : formatDate(_neededBy),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _descriptionCtrl,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'Tell donors what to know',
+              hintText: 'Share delivery details, sizes or preferred items',
+            ),
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 52,
+            child: ElevatedButton.icon(
+              onPressed: _saving ? null : _submit,
+              icon: _saving
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.campaign_outlined),
+              label: const Text('Publish request'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,362 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../core/enums.dart';
+import '../../core/formatting.dart';
+import '../../core/ui_helpers.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../domain/models/ngo_request.dart';
+import '../../domain/models/user.dart';
+import '../../styles/app_styles.dart';
+import 'request_donation_screen.dart';
+
+/// Request management for NGO partners. Also reachable from the donor home
+/// shortcuts, so it can render its own app bar when pushed as a route.
+class NgoRequestsScreen extends ConsumerStatefulWidget {
+  const NgoRequestsScreen({
+    super.key,
+    required this.user,
+    this.showAppBar = false,
+  });
+
+  final AppUser user;
+  final bool showAppBar;
+
+  @override
+  ConsumerState<NgoRequestsScreen> createState() => _NgoRequestsScreenState();
+}
+
+class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
+  bool _openOnly = true;
+
+  Future<void> _createRequest() async {
+    final ngoId = widget.user.ngoId;
+    if (ngoId == null) {
+      showMessage(context, 'No NGO profile is linked to this account.');
+      return;
+    }
+    final ngo = await ref.read(ngoRepositoryProvider).findNgo(ngoId);
+    if (!mounted) return;
+    if (ngo == null || !ngo.verificationStatus.canReceiveDonations) {
+      showMessage(
+        context,
+        'Your organisation must be verified before publishing requests.',
+      );
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RequestDonationScreen(user: widget.user),
+      ),
+    );
+  }
+
+  Future<void> _closeRequest(NgoRequestView view) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Close this request?'),
+        content: Text(
+          'Donors will no longer see "${view.request.title}". '
+          'You can publish a new request at any time.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep it open'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Close request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref
+          .read(ngoRepositoryProvider)
+          .closeRequest(
+            requestId: view.request.id,
+            actorId: widget.user.id,
+          );
+      if (mounted) showMessage(context, 'Request closed.');
+    } catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ngoId = widget.user.ngoId;
+    if (ngoId == null) {
+      return _shell(
+        AppCard(
+          child: EmptyState(
+            icon: Icons.business_outlined,
+            title: 'No NGO profile linked',
+            message:
+                'Ask a Donify administrator to link this account to an NGO partner.',
+          ),
+        ),
+      );
+    }
+
+    final async = ref.watch(ngoRequestsProvider(ngoId));
+    final ngo = ref.watch(ngoProvider(ngoId)).asData?.value;
+    final verified =
+        ngo?.verificationStatus.canReceiveDonations ?? false;
+    final requests = async.asData?.value ?? const <NgoRequestView>[];
+    final visible = _openOnly
+        ? requests.where((view) => view.request.isOpen).toList()
+        : requests;
+    final itemCount = requests
+        .where((view) => view.request.isOpen)
+        .fold<int>(0, (sum, view) => sum + view.request.remaining);
+
+    return _shell(
+      ListView(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 100),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Requests',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$itemCount items still needed across '
+                      '${requests.where((view) => view.request.isOpen).length} open requests',
+                      style: const TextStyle(
+                        color: AppColors.textLight,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: verified ? _createRequest : null,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('New'),
+              ),
+            ],
+          ),
+          if (!verified) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.amber,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.pending_actions, color: AppColors.amberText),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      ngo == null
+                          ? 'Loading your organisation…'
+                          : 'Your organisation is ${ngo.verificationStatus.label.toLowerCase()}. '
+                                'You can publish requests once an administrator verifies it.',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('Open')),
+              ButtonSegment(value: false, label: Text('All')),
+            ],
+            selected: {_openOnly},
+            onSelectionChanged: (value) =>
+                setState(() => _openOnly = value.first),
+          ),
+          const SizedBox(height: 14),
+          if (visible.isEmpty)
+            AppCard(
+              child: EmptyState(
+                icon: Icons.campaign_outlined,
+                title: _openOnly ? 'No open requests' : 'No requests yet',
+                message:
+                    'Describe what your community needs and verified donors will be matched to it.',
+                actionLabel: 'Create a request',
+                onAction: verified ? _createRequest : null,
+              ),
+            )
+          else
+            ...visible.map(
+              (view) => _RequestCard(
+                view: view,
+                onClose: view.request.isOpen
+                    ? () => _closeRequest(view)
+                    : null,
+              ),
+            ),
+        ],
+      ),
+      canPublish: verified,
+    );
+  }
+
+  Widget _shell(Widget child, {bool canPublish = false}) {
+    if (!widget.showAppBar) return child;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Requests',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(child: child),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: canPublish ? _createRequest : null,
+        backgroundColor: canPublish ? AppColors.primary : AppColors.textLight,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('Request support'),
+      ),
+    );
+  }
+}
+
+class _RequestCard extends StatelessWidget {
+  const _RequestCard({required this.view, this.onClose});
+
+  final NgoRequestView view;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final request = view.request;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    backgroundColor: backgroundForUrgency(request.urgency),
+                    child: Icon(
+                      iconForCategory(request.category),
+                      color: colorForUrgency(request.urgency),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          request.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${request.category.label} · ${request.status.label}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  StatusPill(
+                    label: request.urgency.label,
+                    color: colorForUrgency(request.urgency),
+                    background: backgroundForUrgency(request.urgency),
+                  ),
+                  if (onClose != null)
+                    PopupMenuButton<String>(
+                      tooltip: 'Request actions',
+                      onSelected: (_) => onClose!(),
+                      itemBuilder: (context) => const [
+                        PopupMenuItem(
+                          value: 'close',
+                          child: Text('Close request'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              if (request.description.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  request.description,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textLight,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${request.quantityFulfilled} of '
+                    '${request.quantityRequested} ${request.unit}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  Text(
+                    '${request.remaining} remaining',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: request.progress,
+                  minHeight: 7,
+                  color: AppColors.primary,
+                  backgroundColor: AppColors.primarySoft,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                request.neededBy == null
+                    ? 'No deadline set'
+                    : 'Needed by ${formatDate(request.neededBy)} '
+                          '(${formatRelative(request.neededBy)})',
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: AppColors.textLight,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

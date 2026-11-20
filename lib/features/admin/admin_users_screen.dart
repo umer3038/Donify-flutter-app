@@ -1,0 +1,321 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../core/enums.dart';
+import '../../core/formatting.dart';
+import '../../core/ui_helpers.dart';
+import '../../core/widgets/app_widgets.dart';
+import '../../domain/models/ngo.dart';
+import '../../domain/models/user.dart';
+import '../../styles/app_styles.dart';
+
+class AdminUsersScreen extends ConsumerStatefulWidget {
+  const AdminUsersScreen({super.key, required this.user});
+
+  final AppUser user;
+
+  @override
+  ConsumerState<AdminUsersScreen> createState() => _AdminUsersScreenState();
+}
+
+class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _changeRole(AppUser account, List<Ngo> ngos) async {
+    final role = await showDialog<UserRole>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('Role for ${account.name}'),
+        children: [
+          for (final option in UserRole.values)
+            ListTile(
+              leading: Icon(iconForRole(option), color: AppColors.primary),
+              title: Text(option.label),
+              trailing: account.role == option
+                  ? const Icon(Icons.check, color: AppColors.primary)
+                  : null,
+              onTap: () => Navigator.pop(context, option),
+            ),
+        ],
+      ),
+    );
+    if (role == null || role == account.role) return;
+    if (!mounted) return;
+
+    String? ngoId;
+    if (role == UserRole.ngoAdmin) {
+      if (ngos.isEmpty) {
+        showMessage(context, 'Create or verify an NGO before assigning this role.');
+        return;
+      }
+      final picked = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Link an NGO partner'),
+          children: [
+            for (final ngo in ngos)
+              ListTile(
+                leading: const Icon(
+                  Icons.business_outlined,
+                  color: AppColors.primary,
+                ),
+                title: Text(ngo.name),
+                subtitle: Text(ngo.causeCategory.label),
+                trailing: account.ngoId == ngo.id
+                    ? const Icon(Icons.check, color: AppColors.primary)
+                    : null,
+                onTap: () => Navigator.pop(context, ngo.id),
+              ),
+          ],
+        ),
+      );
+      if (picked == null) return;
+      ngoId = picked;
+    }
+
+    try {
+      await ref
+          .read(adminRepositoryProvider)
+          .setRole(
+            userId: account.id,
+            role: role,
+            ngoId: ngoId,
+            actorId: widget.user.id,
+          );
+      if (mounted) showMessage(context, 'Role updated to ${role.label}.');
+    } catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
+  Future<void> _toggleStatus(AppUser account) async {
+    final suspend = account.status == AccountStatus.active;
+    try {
+      await ref
+          .read(adminRepositoryProvider)
+          .setStatus(
+            userId: account.id,
+            status: suspend ? AccountStatus.suspended : AccountStatus.active,
+            actorId: widget.user.id,
+          );
+      if (mounted) {
+        showMessage(
+          context,
+          suspend ? '${account.name} suspended.' : '${account.name} reactivated.',
+        );
+      }
+    } catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final users =
+        ref.watch(allUsersProvider).asData?.value ?? const <AppUser>[];
+    final counts =
+        ref.watch(userDonationCountsProvider).asData?.value ??
+        const <String, int>{};
+    final ngos = ref.watch(ngosProvider).asData?.value ?? const <Ngo>[];
+    final ngosById = {for (final ngo in ngos) ngo.id: ngo};
+    final query = _query.trim().toLowerCase();
+    final visible = query.isEmpty
+        ? users
+        : users
+              .where(
+                (account) =>
+                    account.name.toLowerCase().contains(query) ||
+                    account.email.toLowerCase().contains(query) ||
+                    account.role.label.toLowerCase().contains(query),
+              )
+              .toList();
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 40),
+      children: [
+        TextField(
+          controller: _searchCtrl,
+          onChanged: (value) => setState(() => _query = value),
+          decoration: InputDecoration(
+            hintText: 'Search users by name, email or role',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '${users.length} accounts · '
+          '${users.where((account) => account.status == AccountStatus.suspended).length} suspended',
+          style: const TextStyle(color: AppColors.textLight, fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        if (visible.isEmpty)
+          AppCard(
+            child: EmptyState(
+              icon: Icons.people_outline,
+              title: 'No matching users',
+              message: 'Try a different name, email or role.',
+            ),
+          )
+        else
+          ...visible.map(
+            (account) => _UserCard(
+              account: account,
+              donationCount: counts[account.id] ?? 0,
+              ngo: ngosById[account.ngoId],
+              isSelf: account.id == widget.user.id,
+              onChangeRole: () => _changeRole(account, ngos),
+              onToggleStatus: () => _toggleStatus(account),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _UserCard extends StatelessWidget {
+  const _UserCard({
+    required this.account,
+    required this.donationCount,
+    required this.isSelf,
+    this.ngo,
+    required this.onChangeRole,
+    required this.onToggleStatus,
+  });
+
+  final AppUser account;
+  final int donationCount;
+  final Ngo? ngo;
+  final bool isSelf;
+  final VoidCallback onChangeRole;
+  final VoidCallback onToggleStatus;
+
+  @override
+  Widget build(BuildContext context) {
+    final suspended = account.status == AccountStatus.suspended;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: suspended
+                    ? const Color(0xFFECEFF1)
+                    : AppColors.primarySoft,
+                child: Icon(
+                  iconForRole(account.role),
+                  color: suspended ? AppColors.textLight : AppColors.primary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            account.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        if (isSelf) ...[
+                          const SizedBox(width: 6),
+                          const Text(
+                            '(you)',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: AppColors.textLight,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      account.email,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${account.role.label}'
+                      '${ngo == null ? '' : ' · ${ngo!.name}'}'
+                      '${account.role == UserRole.donor ? ' · $donationCount donations' : ''}',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Joined ${formatDate(account.createdAt)}',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              StatusPill(
+                label: account.status.label,
+                color: suspended
+                    ? const Color(0xFFC62828)
+                    : AppColors.primary,
+                background: suspended
+                    ? const Color(0xFFFFEBEE)
+                    : AppColors.primarySoft,
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'User actions',
+                enabled: !isSelf,
+                onSelected: (value) => switch (value) {
+                  'role' => onChangeRole(),
+                  'status' => onToggleStatus(),
+                  _ => null,
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'role',
+                    child: Text('Change role'),
+                  ),
+                  PopupMenuItem(
+                    value: 'status',
+                    child: Text(suspended ? 'Reactivate account' : 'Suspend account'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

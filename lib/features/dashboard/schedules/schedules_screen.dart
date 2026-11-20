@@ -1,0 +1,804 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/enums.dart';
+import '../../../core/formatting.dart';
+import '../../../core/ui_helpers.dart';
+import '../../../core/widgets/app_widgets.dart';
+import '../../../domain/models/auto_rule.dart';
+import '../../../domain/models/schedule.dart';
+import '../../../domain/models/user.dart';
+import '../../../domain/scheduling/schedule_calculator.dart';
+import '../../../styles/app_styles.dart';
+import 'schedule_editor.dart';
+
+class SchedulesScreen extends ConsumerWidget {
+  const SchedulesScreen({super.key, required this.user});
+
+  final AppUser user;
+
+  Future<void> _openEditor(
+    BuildContext context, {
+    DonationSchedule? schedule,
+  }) => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => ScheduleEditorScreen(user: user, schedule: schedule),
+    ),
+  );
+
+  Future<void> _runAutomation(BuildContext context, WidgetRef ref) async {
+    try {
+      final report = await ref.read(automationEngineProvider).runDue();
+      if (!context.mounted) return;
+      showMessage(
+        context,
+        report.donationsCreated == 0
+            ? 'Automation checked ${report.schedulesProcessed} schedules · nothing was due.'
+            : 'Automation created ${report.donationsCreated} donation(s).',
+      );
+    } catch (error) {
+      if (context.mounted) showError(context, error);
+    }
+  }
+
+  Future<void> _runNow(
+    BuildContext context,
+    WidgetRef ref,
+    DonationSchedule schedule,
+  ) async {
+    try {
+      final id = await ref
+          .read(automationEngineProvider)
+          .runScheduleNow(schedule.id, actorId: user.id);
+      if (!context.mounted) return;
+      showMessage(
+        context,
+        id == null ? 'Schedule not found.' : 'Donation generated from schedule.',
+      );
+    } catch (error) {
+      if (context.mounted) showError(context, error);
+    }
+  }
+
+  Future<void> _toggle(
+    BuildContext context,
+    WidgetRef ref,
+    DonationSchedule schedule,
+  ) async {
+    try {
+      await ref
+          .read(scheduleRepositoryProvider)
+          .setStatus(
+            scheduleId: schedule.id,
+            status: schedule.isActive
+                ? ScheduleStatus.paused
+                : ScheduleStatus.active,
+            actorId: user.id,
+          );
+    } catch (error) {
+      if (context.mounted) showError(context, error);
+    }
+  }
+
+  Future<void> _delete(
+    BuildContext context,
+    WidgetRef ref,
+    DonationSchedule schedule,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete schedule?'),
+        content: Text(
+          '"${schedule.title}" will stop generating donations. '
+          'Donations it already created stay in your history.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep it'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ref
+          .read(scheduleRepositoryProvider)
+          .deleteSchedule(schedule.id, actorId: user.id);
+      if (context.mounted) showMessage(context, 'Schedule deleted.');
+    } catch (error) {
+      if (context.mounted) showError(context, error);
+    }
+  }
+
+  Future<void> _editRule(
+    BuildContext context,
+    WidgetRef ref, {
+    AutoRule? rule,
+  }) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => _AutoRuleSheet(user: user, rule: rule),
+  );
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final schedules =
+        ref.watch(donorSchedulesProvider(user.id)).asData?.value ??
+        const <DonationSchedule>[];
+    final rules =
+        ref.watch(autoRulesProvider(user.id)).asData?.value ??
+        const <AutoRule>[];
+    final active = schedules.where((item) => item.isActive).length;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 100),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Scheduled giving',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$active active · ${schedules.length} total',
+                    style: const TextStyle(
+                      color: AppColors.textLight,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Run automation now',
+              onPressed: () => _runAutomation(context, ref),
+              icon: const Icon(Icons.play_circle_outline),
+            ),
+            FilledButton.icon(
+              onPressed: () => _openEditor(context),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('New'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Automation runs when Donify opens, resumes, and every minute while active.',
+          style: TextStyle(color: AppColors.textLight, fontSize: 11),
+        ),
+        const SizedBox(height: 16),
+        if (schedules.isEmpty)
+          AppCard(
+            child: EmptyState(
+              icon: Icons.event_repeat_outlined,
+              title: 'No schedules yet',
+              message:
+                  'Set a one-time or recurring donation and Donify will prepare it for you.',
+              actionLabel: 'Create a schedule',
+              onAction: () => _openEditor(context),
+            ),
+          )
+        else
+          ...schedules.map(
+            (schedule) => _ScheduleCard(
+              schedule: schedule,
+              onRun: () => _runNow(context, ref, schedule),
+              onToggle: () => _toggle(context, ref, schedule),
+              onEdit: () => _openEditor(context, schedule: schedule),
+              onDelete: () => _delete(context, ref, schedule),
+            ),
+          ),
+        const SizedBox(height: 24),
+        SectionHeading(
+          title: 'Auto-donation rules',
+          action: 'New rule',
+          onAction: () => _editRule(context, ref),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'When a matching urgent request appears, Donify queues a donation for you.',
+          style: TextStyle(color: AppColors.textLight, fontSize: 11),
+        ),
+        const SizedBox(height: 10),
+        if (rules.isEmpty)
+          AppCard(
+            child: EmptyState(
+              icon: Icons.auto_awesome_outlined,
+              title: 'No auto rules',
+              message:
+                  'Create a rule to respond automatically when requests match your cause.',
+              actionLabel: 'Create a rule',
+              onAction: () => _editRule(context, ref),
+            ),
+          )
+        else
+          ...rules.map(
+            (rule) => _AutoRuleCard(
+              rule: rule,
+              onToggle: (enabled) async {
+                try {
+                  await ref
+                      .read(scheduleRepositoryProvider)
+                      .setAutoRuleEnabled(
+                        ruleId: rule.id,
+                        enabled: enabled,
+                        actorId: user.id,
+                      );
+                } catch (error) {
+                  if (context.mounted) showError(context, error);
+                }
+              },
+              onEdit: () => _editRule(context, ref, rule: rule),
+              onDelete: () async {
+                try {
+                  await ref
+                      .read(scheduleRepositoryProvider)
+                      .deleteAutoRule(rule.id, actorId: user.id);
+                } catch (error) {
+                  if (context.mounted) showError(context, error);
+                }
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ScheduleCard extends StatelessWidget {
+  const _ScheduleCard({
+    required this.schedule,
+    required this.onRun,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final DonationSchedule schedule;
+  final VoidCallback onRun;
+  final VoidCallback onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  Color get _statusColor => switch (schedule.status) {
+    ScheduleStatus.active => AppColors.primary,
+    ScheduleStatus.paused => AppColors.amberText,
+    ScheduleStatus.completed => AppColors.textLight,
+    ScheduleStatus.cancelled => const Color(0xFFC62828),
+  };
+
+  Color get _statusBackground => switch (schedule.status) {
+    ScheduleStatus.active => AppColors.primarySoft,
+    ScheduleStatus.paused => AppColors.amber,
+    ScheduleStatus.completed => const Color(0xFFECEFF1),
+    ScheduleStatus.cancelled => const Color(0xFFFFEBEE),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    backgroundColor: AppColors.primarySoft,
+                    child: Icon(
+                      iconForCategory(schedule.category),
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          schedule.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${quantityLabel(schedule.quantity, schedule.unit)} · '
+                          '${schedule.category.label}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  StatusPill(
+                    label: schedule.status.label,
+                    color: _statusColor,
+                    background: _statusBackground,
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Schedule actions',
+                    onSelected: (value) => switch (value) {
+                      'edit' => onEdit(),
+                      'run' => onRun(),
+                      'delete' => onDelete(),
+                      _ => null,
+                    },
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                      const PopupMenuItem(
+                        value: 'run',
+                        child: Text('Generate now'),
+                      ),
+                      if (schedule.status != ScheduleStatus.cancelled)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('Delete'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.repeat,
+                    size: 15,
+                    color: AppColors.textLight,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      describeSchedule(schedule),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.schedule,
+                    size: 15,
+                    color: AppColors.textLight,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      schedule.isActive
+                          ? 'Next run ${formatDateTime(schedule.nextRunAt)}'
+                          : 'Paused'
+                                '${schedule.lastRunAt == null ? '' : ' · last run ${formatDate(schedule.lastRunAt)}'}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (schedule.autoMatch || schedule.autoQueue) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (schedule.autoMatch)
+                      const _MiniTag(label: 'Auto-match'),
+                    if (schedule.autoQueue)
+                      const _MiniTag(label: 'Auto-queue'),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onToggle,
+                      icon: Icon(
+                        schedule.isActive
+                            ? Icons.pause_circle_outline
+                            : Icons.play_circle_outline,
+                        size: 16,
+                      ),
+                      label: Text(
+                        schedule.isActive ? 'Pause' : 'Resume',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onRun,
+                      icon: const Icon(Icons.bolt, size: 16),
+                      label: const Text(
+                        'Generate now',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniTag extends StatelessWidget {
+  const _MiniTag({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: AppColors.bg,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(
+      label,
+      style: const TextStyle(fontSize: 9, color: AppColors.textDark),
+    ),
+  );
+}
+
+class _AutoRuleCard extends StatelessWidget {
+  const _AutoRuleCard({
+    required this.rule,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final AutoRule rule;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppCard(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: rule.enabled
+                    ? AppColors.primarySoft
+                    : const Color(0xFFECEFF1),
+                child: Icon(
+                  Icons.auto_awesome,
+                  color: rule.enabled
+                      ? AppColors.primary
+                      : AppColors.textLight,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      rule.name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${rule.category.label} · ${rule.minUrgency.label}+ urgency · '
+                      'within ${rule.maxDistanceKm.round()} km',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${rule.monthCount} of ${rule.monthlyLimit} used this month',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(value: rule.enabled, onChanged: onToggle),
+              PopupMenuButton<String>(
+                tooltip: 'Rule actions',
+                onSelected: (value) => switch (value) {
+                  'edit' => onEdit(),
+                  'delete' => onDelete(),
+                  _ => null,
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit rule')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete rule')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AutoRuleSheet extends ConsumerStatefulWidget {
+  const _AutoRuleSheet({required this.user, this.rule});
+
+  final AppUser user;
+  final AutoRule? rule;
+
+  @override
+  ConsumerState<_AutoRuleSheet> createState() => _AutoRuleSheetState();
+}
+
+class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
+  final _nameCtrl = TextEditingController();
+  final _quantityCtrl = TextEditingController(text: '5');
+  final _limitCtrl = TextEditingController(text: '4');
+  late ItemCategory _category;
+  late Urgency _urgency;
+  late double _distance;
+  late bool _autoQueue;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final rule = widget.rule;
+    _nameCtrl.text = rule?.name ?? '';
+    _quantityCtrl.text = '${rule?.minQuantity ?? 5}';
+    _limitCtrl.text = '${rule?.monthlyLimit ?? 4}';
+    _category = rule?.category ?? ItemCategory.food;
+    _urgency = rule?.minUrgency ?? Urgency.high;
+    _distance = rule?.maxDistanceKm ?? 15;
+    _autoQueue = rule?.autoQueue ?? true;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _quantityCtrl.dispose();
+    _limitCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      showMessage(context, 'Give the rule a short name.');
+      return;
+    }
+    final quantity = int.tryParse(_quantityCtrl.text.trim()) ?? 0;
+    final limit = int.tryParse(_limitCtrl.text.trim()) ?? 0;
+    if (quantity <= 0 || limit <= 0) {
+      showMessage(context, 'Quantity and monthly limit must be positive.');
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      final repository = ref.read(scheduleRepositoryProvider);
+      final existing = widget.rule;
+      if (existing == null) {
+        await repository.createAutoRule(
+          donorId: widget.user.id,
+          name: name,
+          category: _category,
+          minQuantity: quantity,
+          minUrgency: _urgency,
+          maxDistanceKm: _distance,
+          monthlyLimit: limit,
+          autoQueue: _autoQueue,
+        );
+      } else {
+        await repository.updateAutoRule(
+          existing.copyWith(
+            name: name,
+            category: _category,
+            minQuantity: quantity,
+            minUrgency: _urgency,
+            maxDistanceKm: _distance,
+            monthlyLimit: limit,
+            autoQueue: _autoQueue,
+          ),
+          actorId: widget.user.id,
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showMessage(
+        context,
+        existing == null ? 'Auto rule created.' : 'Auto rule updated.',
+      );
+    } catch (error) {
+      if (mounted) showError(context, error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.rule == null ? 'New auto rule' : 'Edit auto rule',
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Donify queues a donation when an open request fits the rule.',
+              style: TextStyle(color: AppColors.textLight, fontSize: 11),
+            ),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _nameCtrl,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Rule name',
+                hintText: 'e.g. Weekend food response',
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Category',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            CategoryChips(
+              selected: _category,
+              onSelected: (value) => setState(() => _category = value),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<Urgency>(
+              initialValue: _urgency,
+              decoration: const InputDecoration(
+                labelText: 'Minimum urgency',
+              ),
+              items: [
+                for (final urgency in Urgency.values)
+                  DropdownMenuItem(
+                    value: urgency,
+                    child: Text('${urgency.label} and above'),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _urgency = value);
+              },
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _quantityCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Quantity per donation',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _limitCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Monthly limit',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Maximum distance · ${_distance.round()} km',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+            Slider(
+              value: _distance,
+              min: 1,
+              max: 100,
+              divisions: 33,
+              label: '${_distance.round()} km',
+              onChanged: (value) => setState(() => _distance = value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _autoQueue,
+              onChanged: (value) => setState(() => _autoQueue = value),
+              title: const Text(
+                'Queue automatically',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text(
+                'Otherwise the donation is left as a draft for review.',
+                style: TextStyle(fontSize: 10),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 50,
+              child: ElevatedButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : Text(widget.rule == null ? 'Create rule' : 'Save rule'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
