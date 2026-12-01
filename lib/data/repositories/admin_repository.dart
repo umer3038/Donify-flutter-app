@@ -69,7 +69,9 @@ class AdminRepository {
         (donationsByStatus[DonationStatus.draft.name] ?? 0) +
         (donationsByStatus[DonationStatus.queued.name] ?? 0) +
         (donationsByStatus[DonationStatus.matched.name] ?? 0) +
-        (donationsByStatus[DonationStatus.awaitingPickup.name] ?? 0);
+        (donationsByStatus[DonationStatus.awaitingPickup.name] ?? 0) +
+        (donationsByStatus[DonationStatus.inTransit.name] ?? 0) +
+        (donationsByStatus[DonationStatus.received.name] ?? 0);
 
     return AdminMetrics(
       totalUsers: usersByRole.values.fold(0, (sum, value) => sum + value),
@@ -171,12 +173,20 @@ class AdminRepository {
       where: 'id = ?',
       whereArgs: [userId],
     );
-    await _db.enqueueSync(
-      entityType: 'user',
-      entityId: userId,
-      operation: 'upsert',
-      payload: {'id': userId, 'role': role.name},
+    final updatedRows = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
     );
+    if (updatedRows.isNotEmpty) {
+      await _db.enqueueSync(
+        entityType: 'user',
+        entityId: userId,
+        operation: 'upsert',
+        payload: AppUser.fromMap(updatedRows.first).toSyncMap(),
+      );
+    }
     await _db.recordAudit(
       actorId: actorId,
       action: 'user.role_changed',
@@ -201,12 +211,20 @@ class AdminRepository {
       where: 'id = ?',
       whereArgs: [userId],
     );
-    await _db.enqueueSync(
-      entityType: 'user',
-      entityId: userId,
-      operation: 'upsert',
-      payload: {'id': userId, 'status': status.name},
+    final updatedRows = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
     );
+    if (updatedRows.isNotEmpty) {
+      await _db.enqueueSync(
+        entityType: 'user',
+        entityId: userId,
+        operation: 'upsert',
+        payload: AppUser.fromMap(updatedRows.first).toSyncMap(),
+      );
+    }
     await _db.recordAudit(
       actorId: actorId,
       action: 'user.${status.name}',

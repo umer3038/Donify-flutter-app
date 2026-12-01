@@ -65,14 +65,21 @@ class _DonorHome extends ConsumerWidget {
     final donations = ref.watch(donorDonationsProvider(user.id)).asData?.value ?? const <DonationView>[];
     final schedules = ref.watch(donorSchedulesProvider(user.id)).asData?.value ?? const <DonationSchedule>[];
     final requests = ref.watch(openRequestsProvider).asData?.value ?? const [];
-    final ngos = ref.watch(verifiedNgosProvider).asData?.value ?? const [];
+    final ngosAsync = ref.watch(verifiedNgosProvider);
+    final ngos = ngosAsync.asData?.value ?? const [];
 
-    final itemsDonated = donations.fold<int>(
-      0,
-      (sum, view) => sum + view.donation.quantity,
-    );
+    final itemsDonated = donations
+        .where(
+          (view) =>
+              view.donation.status.isOpen ||
+              view.donation.status == DonationStatus.completed,
+        )
+        .fold<int>(0, (sum, view) => sum + view.donation.quantity);
     final completed = donations
         .where((view) => view.donation.status == DonationStatus.completed)
+        .length;
+    final posted = donations
+        .where((view) => view.donation.status != DonationStatus.draft)
         .length;
     final activeDonation = _firstWhereOrNull(
       donations,
@@ -101,7 +108,7 @@ class _DonorHome extends ConsumerWidget {
                 child: _SummaryCard(
                   title: 'Total donated',
                   value: '$itemsDonated items',
-                  detail: '${donations.length} donations',
+                  detail: '$posted donations',
                   icon: Icons.inventory_2_outlined,
                 ),
               ),
@@ -219,7 +226,9 @@ class _DonorHome extends ConsumerWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '${ngos.length} verified NGOs are active on Donify near you.',
+                  ngosAsync.hasValue
+                      ? '${ngos.length} verified NGOs are active on Donify near you.'
+                      : 'Checking for verified NGOs near you…',
                   style: const TextStyle(color: AppColors.textLight, fontSize: 11),
                 ),
               ),

@@ -1,0 +1,60 @@
+rules_version = '2';
+
+// Donify baseline rules.
+//
+// The app is offline-first and trusts its own validated flows, so any
+// signed-in partner can write the shared workspace. This is enough for a
+// private deployment or demo. For a public launch, move privileged writes
+// (donation assignment, NGO verification, role changes) behind Cloud Functions
+// or custom claims and tighten the matches below.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Shared profile mirror. Credentials and recovery answers never leave the
+    // device; only these profile fields are written. Local ids can differ from
+    // the Firebase Auth uid for accounts created before Firebase was enabled,
+    // which is why ownership is not checked by uid here.
+    match /donify_users/{userId} {
+      allow read, create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    match /donify_ngos/{docId} {
+      allow read, write: if signedIn();
+    }
+    match /donify_ngo_requests/{docId} {
+      allow read, write: if signedIn();
+    }
+    match /donify_donations/{docId} {
+      allow read, write: if signedIn();
+    }
+    match /donify_schedules/{docId} {
+      allow read, write: if signedIn();
+    }
+    match /donify_auto_rules/{docId} {
+      allow read, write: if signedIn();
+    }
+    match /donify_matches/{docId} {
+      allow read, write: if signedIn();
+    }
+    match /donify_cooldowns/{docId} {
+      allow read, write: if signedIn();
+    }
+
+    // Notification rows reference the local user id, which is not always the
+    // Firebase uid. Tighten this once ids are migrated.
+    match /donify_notifications/{docId} {
+      allow read, write: if signedIn();
+    }
+
+    // Audit entries are append-only in the client.
+    match /donify_audit_logs/{docId} {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+  }
+}

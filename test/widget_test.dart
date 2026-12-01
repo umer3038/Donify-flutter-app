@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_application_1/app/app.dart';
-import 'package:flutter_application_1/app/providers.dart';
-import 'package:flutter_application_1/data/db/app_database.dart';
+import 'package:donify/app/app.dart';
+import 'package:donify/app/providers.dart';
+import 'package:donify/data/db/app_database.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -77,6 +77,10 @@ void main() {
     await pumpApp(tester, database);
 
     expect(find.text('Welcome Back'), findsOneWidget);
+    // The admin account must not be reachable from a one-tap demo shortcut.
+    expect(find.text('Admin'), findsNothing);
+    expect(find.text('Donor'), findsOneWidget);
+    expect(find.text('NGO'), findsOneWidget);
     await login(tester, 'donor@donify.org', 'pass123');
     await settle(
       tester,

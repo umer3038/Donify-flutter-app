@@ -42,8 +42,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
   }
 
-  void _openRequest() {
-    Navigator.of(context).push(
+  Future<void> _openRequest() async {
+    final ngoId = widget.user.ngoId;
+    if (ngoId == null) {
+      showMessage(context, 'No NGO profile is linked to this account.');
+      return;
+    }
+    final ngo = await ref.read(ngoRepositoryProvider).findNgo(ngoId);
+    if (!mounted) return;
+    if (ngo == null || !ngo.active) {
+      showMessage(
+        context,
+        'This NGO account is suspended. Contact the Donify administrator.',
+      );
+      return;
+    }
+    if (!ngo.verificationStatus.canReceiveDonations) {
+      showMessage(
+        context,
+        'Your organisation must be verified before publishing requests.',
+      );
+      return;
+    }
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => RequestDonationScreen(user: widget.user),
       ),

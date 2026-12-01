@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
@@ -98,6 +99,32 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
 
   Future<void> _toggleStatus(AppUser account) async {
     final suspend = account.status == AccountStatus.active;
+    if (suspend) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Suspend this account?'),
+          content: Text(
+            '${account.name} will be signed out immediately and cannot sign '
+            'in until an administrator reactivates the account.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Go back'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.red.shade700,
+              ),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Suspend account'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
     try {
       await ref
           .read(adminRepositoryProvider)
@@ -112,6 +139,94 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
           suspend ? '${account.name} suspended.' : '${account.name} reactivated.',
         );
       }
+    } catch (error) {
+      if (mounted) showError(context, error);
+    }
+  }
+
+  Future<void> _resetPassword(AppUser account) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Issue a temporary password?'),
+        content: Text(
+          'This signs ${account.name} out of every device and replaces their '
+          'password. Share the temporary password with them securely.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reset password'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final temporary = await ref
+          .read(authRepositoryProvider)
+          .adminResetPassword(
+            userId: account.id,
+            actorId: widget.user.id,
+          );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Temporary password for ${account.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Share this password securely. The user should change it from '
+                'the account menu after signing in.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(
+                  temporary,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: temporary));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (mounted) {
+                  showMessage(context, 'Temporary password copied.');
+                }
+              },
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Copy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
     } catch (error) {
       if (mounted) showError(context, error);
     }
@@ -182,6 +297,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
               isSelf: account.id == widget.user.id,
               onChangeRole: () => _changeRole(account, ngos),
               onToggleStatus: () => _toggleStatus(account),
+              onResetPassword: () => _resetPassword(account),
             ),
           ),
       ],
@@ -197,6 +313,7 @@ class _UserCard extends StatelessWidget {
     this.ngo,
     required this.onChangeRole,
     required this.onToggleStatus,
+    required this.onResetPassword,
   });
 
   final AppUser account;
@@ -205,6 +322,7 @@ class _UserCard extends StatelessWidget {
   final bool isSelf;
   final VoidCallback onChangeRole;
   final VoidCallback onToggleStatus;
+  final VoidCallback onResetPassword;
 
   @override
   Widget build(BuildContext context) {
@@ -299,6 +417,7 @@ class _UserCard extends StatelessWidget {
                 onSelected: (value) => switch (value) {
                   'role' => onChangeRole(),
                   'status' => onToggleStatus(),
+                  'password' => onResetPassword(),
                   _ => null,
                 },
                 itemBuilder: (context) => [
@@ -309,6 +428,10 @@ class _UserCard extends StatelessWidget {
                   PopupMenuItem(
                     value: 'status',
                     child: Text(suspended ? 'Reactivate account' : 'Suspend account'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'password',
+                    child: Text('Reset password'),
                   ),
                 ],
               ),

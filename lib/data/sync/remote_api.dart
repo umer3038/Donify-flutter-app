@@ -1,9 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
 
-/// Boundary for a future Donify backend. The local database remains the source
-/// of truth, so the default implementation simply reports "not configured".
+/// Boundary for the Donify backend. The local SQLite database remains the
+/// source of truth, so the default implementation simply reports "not
+/// configured".
 abstract class RemoteApi {
   bool get isConfigured;
+
+  /// Whether the backend is authenticated and ready to accept writes.
+  ///
+  /// Firestore rules require a signed-in user, so the outbox is not drained
+  /// until Firebase Auth has a session. Defaults to [isConfigured].
+  bool get isReady => isConfigured;
+
+  /// Emits `true` when the backend becomes ready (for example after sign-in)
+  /// and `false` when the session is lost.
+  Stream<bool> get readyChanges => const Stream<bool>.empty();
 
   Future<void> push(SyncOperation operation);
 
@@ -11,6 +23,24 @@ abstract class RemoteApi {
     required String entityType,
     DateTime? since,
   });
+
+  /// Real-time document changes. The default is an empty stream so the app
+  /// works identically with or without Firebase configured.
+  Stream<RemoteChange> watchChanges();
+
+  /// Reads a single document, used to bootstrap a profile on a new device.
+  Future<Map<String, Object?>?> fetch({
+    required String entityType,
+    required String entityId,
+  });
+
+  Future<Map<String, Object?>?> fetchWhere({
+    required String entityType,
+    required String field,
+    required Object? value,
+  });
+
+  Future<void> close();
 }
 
 class SyncOperation {
@@ -29,6 +59,8 @@ class SyncOperation {
   final String operation;
   final Map<String, Object?> payload;
   final DateTime? createdAt;
+
+  bool get isDelete => operation == 'delete';
 
   factory SyncOperation.fromRow(Map<String, Object?> row) {
     Map<String, Object?> payload = const {};
@@ -56,13 +88,36 @@ class SyncOperation {
   }
 }
 
-/// Used until a backend URL is provided. Mutations stay in the outbox so they
-/// can be replayed later; nothing is dropped.
+/// One remote document update delivered by a listener or pull.
+class RemoteChange {
+  const RemoteChange({
+    required this.entityType,
+    required this.entityId,
+    required this.data,
+    required this.updatedAt,
+    this.deleted = false,
+  });
+
+  final String entityType;
+  final String entityId;
+  final Map<String, Object?> data;
+  final DateTime? updatedAt;
+  final bool deleted;
+}
+
+/// Used until Firebase is configured. Mutations stay in the outbox so they can
+/// be replayed later; nothing is dropped.
 class NoopRemoteApi implements RemoteApi {
   const NoopRemoteApi();
 
   @override
   bool get isConfigured => false;
+
+  @override
+  bool get isReady => false;
+
+  @override
+  Stream<bool> get readyChanges => const Stream<bool>.empty();
 
   @override
   Future<void> push(SyncOperation operation) async {}
@@ -72,4 +127,23 @@ class NoopRemoteApi implements RemoteApi {
     required String entityType,
     DateTime? since,
   }) async => const [];
+
+  @override
+  Stream<RemoteChange> watchChanges() => const Stream.empty();
+
+  @override
+  Future<Map<String, Object?>?> fetch({
+    required String entityType,
+    required String entityId,
+  }) async => null;
+
+  @override
+  Future<Map<String, Object?>?> fetchWhere({
+    required String entityType,
+    required String field,
+    required Object? value,
+  }) async => null;
+
+  @override
+  Future<void> close() async {}
 }

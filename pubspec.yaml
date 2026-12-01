@@ -1,4 +1,4 @@
-name: flutter_application_1
+name: donify
 description: "Donify - offline-first donation platform for donors, NGOs and admins."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -44,6 +44,9 @@ dependencies:
   intl: ^0.20.3
   crypto: ^3.0.8
   sqflite_common: ^2.5.17
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
 
 dev_dependencies:
   flutter_test:

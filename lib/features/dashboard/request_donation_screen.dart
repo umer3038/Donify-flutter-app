@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../domain/models/cooldown.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
 
@@ -91,6 +92,18 @@ class _RequestDonationScreenState
 
   @override
   Widget build(BuildContext context) {
+    final ngoId = widget.user.ngoId;
+    final cooldowns = ngoId == null
+        ? const <CategoryCooldown>[]
+        : ref.watch(ngoCooldownsProvider(ngoId)).asData?.value ??
+              const <CategoryCooldown>[];
+    CategoryCooldown? categoryCooldown;
+    for (final cooldown in cooldowns) {
+      if (cooldown.category == _category) {
+        categoryCooldown = cooldown;
+        break;
+      }
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -147,6 +160,41 @@ class _RequestDonationScreenState
             selected: _category,
             onSelected: (category) => setState(() => _category = category),
           ),
+          if (categoryCooldown != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.amber,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.amberBorder),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.hourglass_bottom,
+                    size: 18,
+                    color: AppColors.amberText,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${_category.label} requests are paused until '
+                      '${formatTime(categoryCooldown.expiresAt)} after your '
+                      'last completed request. Choose another category or '
+                      'come back later.',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: AppColors.amberText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [
@@ -211,7 +259,7 @@ class _RequestDonationScreenState
           SizedBox(
             height: 52,
             child: ElevatedButton.icon(
-              onPressed: _saving ? null : _submit,
+              onPressed: _saving || categoryCooldown != null ? null : _submit,
               icon: _saving
                   ? const SizedBox(
                       height: 18,

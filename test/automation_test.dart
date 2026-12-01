@@ -1,11 +1,11 @@
-import 'package:flutter_application_1/core/enums.dart';
-import 'package:flutter_application_1/core/formatting.dart';
-import 'package:flutter_application_1/data/db/app_database.dart';
-import 'package:flutter_application_1/data/repositories/donation_repository.dart';
-import 'package:flutter_application_1/data/repositories/ngo_repository.dart';
-import 'package:flutter_application_1/data/repositories/schedule_repository.dart';
-import 'package:flutter_application_1/domain/automation/automation_engine.dart';
-import 'package:flutter_application_1/domain/matching/matching_service.dart';
+import 'package:donify/core/enums.dart';
+import 'package:donify/core/formatting.dart';
+import 'package:donify/data/db/app_database.dart';
+import 'package:donify/data/repositories/donation_repository.dart';
+import 'package:donify/data/repositories/ngo_repository.dart';
+import 'package:donify/data/repositories/schedule_repository.dart';
+import 'package:donify/domain/automation/automation_engine.dart';
+import 'package:donify/domain/matching/matching_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 

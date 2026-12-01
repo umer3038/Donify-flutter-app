@@ -1,0 +1,113 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+class FirebaseSignInResult {
+  const FirebaseSignInResult({this.uid, this.errorCode, this.message});
+
+  final String? uid;
+  final String? errorCode;
+  final String? message;
+
+  bool get success => uid != null;
+
+  factory FirebaseSignInResult.failure(Object error) {
+    if (error is FirebaseAuthException) {
+      return FirebaseSignInResult(
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+    return FirebaseSignInResult(message: error.toString());
+  }
+}
+
+/// Thin wrapper around Firebase Auth.
+///
+/// Sign-in never replaces the local PBKDF2 check: Donify keeps working
+/// offline, and an online Firebase sign-in refreshes the local mirror. The
+/// service is a no-op when Firebase has not been configured.
+class FirebaseAuthService {
+  FirebaseAuthService({FirebaseAuth? auth})
+    : _auth = auth ?? (Firebase.apps.isEmpty ? null : FirebaseAuth.instance);
+
+  final FirebaseAuth? _auth;
+
+  bool get isAvailable => _auth != null;
+
+  String? get currentUid => _auth?.currentUser?.uid;
+
+  Future<FirebaseSignInResult> signIn({
+    required String email,
+    required String password,
+  }) async {
+    final auth = _auth;
+    if (auth == null) return const FirebaseSignInResult();
+    try {
+      final credential = await auth.signInWithEmailAndPassword(
+        email: email.trim().toLowerCase(),
+        password: password,
+      );
+      return FirebaseSignInResult(uid: credential.user?.uid);
+    } catch (error) {
+      return FirebaseSignInResult.failure(error);
+    }
+  }
+
+  Future<FirebaseSignInResult> createAccount({
+    required String email,
+    required String password,
+  }) async {
+    final auth = _auth;
+    if (auth == null) return const FirebaseSignInResult();
+    try {
+      final credential = await auth.createUserWithEmailAndPassword(
+        email: email.trim().toLowerCase(),
+        password: password,
+      );
+      return FirebaseSignInResult(uid: credential.user?.uid);
+    } catch (error) {
+      return FirebaseSignInResult.failure(error);
+    }
+  }
+
+  /// Links a local account the first time it signs in online.
+  Future<FirebaseSignInResult> linkAccount({
+    required String email,
+    required String password,
+  }) async {
+    final result = await signIn(email: email, password: password);
+    if (result.success) return result;
+    if (result.errorCode == 'user-not-found' ||
+        result.errorCode == 'invalid-credential' ||
+        result.errorCode == 'invalid-login-credentials') {
+      return createAccount(email: email, password: password);
+    }
+    return result;
+  }
+
+  Future<void> signOut() async {
+    await _auth?.signOut();
+  }
+
+  Future<bool> updatePassword(String newPassword) async {
+    final user = _auth?.currentUser;
+    if (user == null) return false;
+    try {
+      await user.updatePassword(newPassword);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> sendPasswordResetEmail(String email) async {
+    final auth = _auth;
+    if (auth == null) return false;
+    try {
+      await auth.sendPasswordResetEmail(email: email.trim().toLowerCase());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}

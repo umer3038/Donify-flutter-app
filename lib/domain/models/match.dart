@@ -47,6 +47,7 @@ class StoredMatch {
     required this.reasons,
     required this.status,
     this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -57,6 +58,7 @@ class StoredMatch {
   final List<String> reasons;
   final MatchStatus status;
   final DateTime? createdAt;
+  final DateTime? updatedAt;
 
   factory StoredMatch.fromMap(Map<String, Object?> map) => StoredMatch(
     id: map['id']! as String,
@@ -70,6 +72,7 @@ class StoredMatch {
         .toList(),
     status: MatchStatus.parse(map['status'] as String?),
     createdAt: parseDate(map['created_at']),
+    updatedAt: parseDate(map['updated_at']) ?? parseDate(map['created_at']),
   );
 
   Map<String, Object?> toMap() => {
@@ -81,6 +84,7 @@ class StoredMatch {
     'reasons': reasons.join('||'),
     'status': status.name,
     'created_at': serializeDate(createdAt),
+    'updated_at': serializeDate(updatedAt ?? createdAt),
   };
 }
 

@@ -36,10 +36,13 @@ class _DonorImpact extends ConsumerWidget {
     final completed = donations
         .where((view) => view.donation.status == DonationStatus.completed)
         .toList();
-    final items = donations.fold<int>(
-      0,
-      (sum, view) => sum + view.donation.quantity,
-    );
+    final items = donations
+        .where(
+          (view) =>
+              view.donation.status.isOpen ||
+              view.donation.status == DonationStatus.completed,
+        )
+        .fold<int>(0, (sum, view) => sum + view.donation.quantity);
     final ngoIds = donations
         .map((view) => view.donation.assignedNgoId)
         .whereType<String>()
@@ -166,11 +169,18 @@ class _NgoImpact extends ConsumerWidget {
     final donations =
         ref.watch(ngoDonationsProvider(ngoId)).asData?.value ??
         const <DonationView>[];
-    final received = donations.fold<int>(
+    final delivered = donations
+        .where(
+          (view) =>
+              view.donation.status == DonationStatus.received ||
+              view.donation.status == DonationStatus.completed,
+        )
+        .toList();
+    final received = delivered.fold<int>(
       0,
       (sum, view) => sum + view.donation.quantity,
     );
-    final donors = donations.map((view) => view.donation.donorId).toSet();
+    final donors = delivered.map((view) => view.donation.donorId).toSet();
     final fulfilled = requests
         .where((view) => view.request.status == RequestStatus.fulfilled)
         .length;
@@ -238,7 +248,7 @@ class _NgoImpact extends ConsumerWidget {
             const SizedBox(width: 10),
             Expanded(
               child: _ImpactMetric(
-                value: '${donations.length}',
+                value: '${delivered.length}',
                 label: 'Deliveries',
               ),
             ),

@@ -149,11 +149,10 @@ class NgoRepository {
       where: 'id = ?',
       whereArgs: [ngoId],
     );
-    await _db.enqueueSync(
+    await _db.enqueueRow(
       entityType: 'ngo',
-      entityId: ngoId,
-      operation: 'upsert',
-      payload: {'id': ngoId, 'verification_status': status.name},
+      table: 'ngos',
+      id: ngoId,
     );
     await _db.recordAudit(
       actorId: actorId,
@@ -162,6 +161,29 @@ class NgoRepository {
       entityId: ngoId,
       details: 'Verification changed to ${status.label}.',
     );
+    final ngo = await findNgo(ngoId);
+    if (ngo != null) {
+      final users = await _db.db.query(
+        'users',
+        columns: ['id'],
+        where: 'ngo_id = ?',
+        whereArgs: [ngoId],
+      );
+      for (final user in users) {
+        await _db.addNotification(
+          userId: user['id']! as String,
+          title: 'Partner verification updated',
+          body: status == VerificationStatus.verified
+              ? '${ngo.name} is verified. You can publish requests and receive '
+                    'donations.'
+              : '${ngo.name} is now marked ${status.label.toLowerCase()}. '
+                    'Contact the Donify administrator if you have questions.',
+          kind: NotificationKind.account,
+          entityType: 'ngo',
+          entityId: ngoId,
+        );
+      }
+    }
     _db.notifyChanged();
   }
 
@@ -176,11 +198,10 @@ class NgoRepository {
       where: 'id = ?',
       whereArgs: [ngoId],
     );
-    await _db.enqueueSync(
+    await _db.enqueueRow(
       entityType: 'ngo',
-      entityId: ngoId,
-      operation: 'upsert',
-      payload: {'id': ngoId, 'active': active ? 1 : 0},
+      table: 'ngos',
+      id: ngoId,
     );
     await _db.recordAudit(
       actorId: actorId,
@@ -188,6 +209,27 @@ class NgoRepository {
       entityType: 'ngo',
       entityId: ngoId,
     );
+    final ngo = await findNgo(ngoId);
+    if (ngo != null) {
+      final users = await _db.db.query(
+        'users',
+        columns: ['id'],
+        where: 'ngo_id = ?',
+        whereArgs: [ngoId],
+      );
+      for (final user in users) {
+        await _db.addNotification(
+          userId: user['id']! as String,
+          title: active ? 'Partner account reactivated' : 'Partner account suspended',
+          body: active
+              ? '${ngo.name} can receive donations again.'
+              : '${ngo.name} was suspended and cannot receive new donations.',
+          kind: NotificationKind.account,
+          entityType: 'ngo',
+          entityId: ngoId,
+        );
+      }
+    }
     _db.notifyChanged();
   }
 
@@ -300,6 +342,18 @@ class NgoRepository {
         'Your organisation must be verified before publishing requests.',
       );
     }
+    final cooldown = await _db.activeCooldown(
+      ngoId: ngoId,
+      category: category,
+    );
+    if (cooldown != null) {
+      throw AppException(
+        'You recently completed a ${category.label.toLowerCase()} request. '
+        'To give other needs a fair chance, you can publish another '
+        '${category.label.toLowerCase()} request after '
+        '${formatDateTime(cooldown.expiresAt)}.',
+      );
+    }
 
     final id = _db.newId();
     final now = DateTime.now();
@@ -372,6 +426,15 @@ class NgoRepository {
       operation: 'upsert',
       payload: updated.toMap(),
     );
+    if (updated.status == RequestStatus.fulfilled &&
+        request.status != RequestStatus.fulfilled) {
+      await _db.startCategoryCooldown(
+        ngoId: updated.ngoId,
+        category: updated.category,
+        requestId: updated.id,
+        reason: 'Request fulfilled',
+      );
+    }
     await _db.recordAudit(
       actorId: actorId,
       action: 'request.updated',
@@ -386,27 +449,49 @@ class NgoRepository {
     required String requestId,
     String? actorId,
   }) async {
-    await _db.db.update(
+    final rows = await _db.db.query(
       'ngo_requests',
-      {
-        'status': RequestStatus.closed.name,
-        'updated_at': serializeDate(DateTime.now()),
-      },
       where: 'id = ?',
       whereArgs: [requestId],
+      limit: 1,
     );
-    await _db.enqueueSync(
-      entityType: 'ngo_request',
-      entityId: requestId,
-      operation: 'upsert',
-      payload: {'id': requestId, 'status': RequestStatus.closed.name},
-    );
-    await _db.recordAudit(
-      actorId: actorId,
-      action: 'request.closed',
-      entityType: 'ngo_request',
-      entityId: requestId,
-    );
+    if (rows.isEmpty) {
+      throw const AppException('Request not found.');
+    }
+    final request = NgoRequest.fromMap(rows.first);
+    await _db.db.transaction((txn) async {
+      await txn.update(
+        'ngo_requests',
+        {
+          'status': RequestStatus.closed.name,
+          'updated_at': serializeDate(DateTime.now()),
+        },
+        where: 'id = ?',
+        whereArgs: [requestId],
+      );
+      await _db.enqueueRow(
+        entityType: 'ngo_request',
+        table: 'ngo_requests',
+        id: requestId,
+        executor: txn,
+      );
+      if (request.status != RequestStatus.closed) {
+        await _db.startCategoryCooldown(
+          ngoId: request.ngoId,
+          category: request.category,
+          requestId: request.id,
+          reason: 'Request closed',
+          executor: txn,
+        );
+      }
+      await _db.recordAudit(
+        actorId: actorId,
+        action: 'request.closed',
+        entityType: 'ngo_request',
+        entityId: requestId,
+        executor: txn,
+      );
+    });
     _db.notifyChanged();
   }
 }

@@ -9,11 +9,21 @@ import '../../core/hash_runner.dart';
 import '../../core/hashing.dart';
 import '../../domain/models/user.dart';
 import '../db/app_database.dart';
+import '../sync/firebase_auth_service.dart';
+import '../sync/remote_api.dart';
 
 class AuthRepository {
-  AuthRepository(this._db);
+  // ignore: prefer_initializing_formals
+  AuthRepository(
+    this._db, {
+    FirebaseAuthService? firebase,
+    RemoteApi? remote,
+  }) : _firebase = firebase, // ignore: prefer_initializing_formals
+       _remote = remote; // ignore: prefer_initializing_formals
 
   final AppDatabase _db;
+  final FirebaseAuthService? _firebase;
+  final RemoteApi? _remote;
 
   static const Duration sessionLifetime = Duration(days: 30);
   static const int maxLoginAttempts = 5;
@@ -61,10 +71,26 @@ class AuthRepository {
       limit: 1,
     );
     if (rows.isEmpty) {
-      throw const AppException('Invalid email or password.');
+      final adopted = await _adoptRemoteAccount(
+        email: normalized,
+        password: password,
+      );
+      if (adopted == null) {
+        throw const AppException('Invalid email or password.');
+      }
+      await _createSession(adopted.id);
+      await _db.recordAudit(
+        actorId: adopted.id,
+        action: 'auth.login',
+        entityType: 'user',
+        entityId: adopted.id,
+        details: 'Signed in from the synced Firebase profile.',
+      );
+      _db.notifyChanged();
+      return adopted;
     }
 
-    final row = rows.first;
+    var row = rows.first;
     final lockedUntil = parseDate(row['locked_until']);
     if (lockedUntil != null && lockedUntil.isAfter(now)) {
       final minutes = lockedUntil.difference(now).inMinutes + 1;
@@ -85,12 +111,57 @@ class AuthRepository {
 
     final iterations =
         (row['password_iterations'] as num?)?.toInt() ?? 12000;
-    final valid = await verifyPasswordInBackground(
+    var valid = await verifyPasswordInBackground(
       password: password,
       salt: row['password_salt']! as String,
       expectedHash: row['password_hash']! as String,
       iterations: iterations,
     );
+
+    // A password changed on another device is not known to this offline hash.
+    // Firebase Auth is the shared credential source, so try it before counting
+    // a failure.
+    String? firebaseUid = row['firebase_uid'] as String?;
+    if (!valid && _firebase?.isAvailable == true) {
+      final result = await _firebase!.signIn(
+        email: normalized,
+        password: password,
+      );
+      if (result.success) {
+        valid = true;
+        firebaseUid = result.uid;
+        final salt = generateSalt();
+        final hash = await hashPasswordInBackground(
+          password,
+          salt,
+          currentPasswordIterations,
+        );
+        await _db.db.update(
+          'users',
+          {
+            'password_hash': hash,
+            'password_salt': salt,
+            'password_iterations': currentPasswordIterations,
+            'firebase_uid': firebaseUid,
+            'failed_attempts': 0,
+            'locked_until': null,
+            'updated_at': serializeDate(now),
+          },
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+        row = {
+          ...row,
+          'password_hash': hash,
+          'password_salt': salt,
+          'password_iterations': currentPasswordIterations,
+          'firebase_uid': firebaseUid,
+          'failed_attempts': 0,
+          'locked_until': null,
+        };
+      }
+    }
+
     if (!valid) {
       final attempts =
           ((row['failed_attempts'] as num?)?.toInt() ?? 0) + 1;
@@ -138,12 +209,29 @@ class AuthRepository {
       upgrades['password_salt'] = salt;
       upgrades['password_iterations'] = currentPasswordIterations;
     }
+
+    // Link legacy local accounts to Firebase the first time they sign in
+    // online. Failures are ignored so offline sign-in keeps working.
+    if (_firebase?.isAvailable == true) {
+      if (firebaseUid == null) {
+        final linked = await _firebase!.linkAccount(
+          email: normalized,
+          password: password,
+        );
+        if (linked.success) {
+          upgrades['firebase_uid'] = linked.uid;
+        }
+      } else {
+        await _firebase!.signIn(email: normalized, password: password);
+      }
+    }
     await _db.db.update(
       'users',
       upgrades,
       where: 'id = ?',
       whereArgs: [user.id],
     );
+    await _enqueueUserSync(user.id);
 
     await _createSession(user.id);
     await _db.recordAudit(
@@ -153,7 +241,136 @@ class AuthRepository {
       entityId: user.id,
     );
     _db.notifyChanged();
-    return user;
+
+    final refreshed = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [user.id],
+      limit: 1,
+    );
+    return refreshed.isEmpty ? user : AppUser.fromMap(refreshed.first);
+  }
+
+  /// Creates a local mirror the first time an account signs in on a device
+  /// that has not seen its Firestore profile yet.
+  Future<AppUser?> _adoptRemoteAccount({
+    required String email,
+    required String password,
+  }) async {
+    final firebase = _firebase;
+    final remote = _remote;
+    if (firebase == null ||
+        !firebase.isAvailable ||
+        remote == null ||
+        !remote.isConfigured) {
+      return null;
+    }
+    final result = await firebase.signIn(email: email, password: password);
+    if (!result.success) return null;
+    final uid = result.uid!;
+    Map<String, Object?>? data = await remote.fetch(
+      entityType: 'user',
+      entityId: uid,
+    );
+    data ??= await remote.fetchWhere(
+      entityType: 'user',
+      field: 'firebase_uid',
+      value: uid,
+    );
+    if (data == null ||
+        (data['email'] as String?)?.toLowerCase() != email) {
+      throw const AppException(
+        'Your profile is still syncing from another device. '
+        'Try again in a moment.',
+      );
+    }
+    final status = AccountStatus.parse(data['status'] as String?);
+    if (!status.canSignIn) {
+      throw const AppException(
+        'This account is suspended. Contact the Donify administrator.',
+      );
+    }
+
+    final now = DateTime.now();
+    final nowIso = serializeDate(now);
+    final salt = generateSalt();
+    final hash = await hashPasswordInBackground(
+      password,
+      salt,
+      currentPasswordIterations,
+    );
+    final userId = (data['id'] as String?) ?? uid;
+    final profile = <String, Object?>{
+      'id': userId,
+      'name': (data['name'] as String?)?.trim().isNotEmpty == true
+          ? data['name']
+          : email.split('@').first,
+      'email': email,
+      'password_hash': hash,
+      'password_salt': salt,
+      'password_iterations': currentPasswordIterations,
+      'failed_attempts': 0,
+      'locked_until': null,
+      'recovery_question': null,
+      'recovery_answer_hash': null,
+      'recovery_answer_salt': null,
+      'role': UserRole.parse(data['role'] as String?).name,
+      'firebase_uid': uid,
+      'ngo_id': data['ngo_id'],
+      'phone': data['phone'],
+      'address': data['address'],
+      'lat': data['lat'],
+      'lng': data['lng'],
+      'status': status.name,
+      'created_at': data['created_at'] ?? nowIso,
+      'updated_at': data['updated_at'] ?? nowIso,
+    };
+    final existing = await _db.db.query(
+      'users',
+      where: 'id = ? OR email = ?',
+      whereArgs: [userId, email],
+      limit: 1,
+    );
+    if (existing.isEmpty) {
+      await _db.db.insert('users', profile);
+    } else {
+      await _db.db.update(
+        'users',
+        profile,
+        where: 'id = ?',
+        whereArgs: [existing.first['id']],
+      );
+    }
+    await _enqueueUserSync(userId);
+    final created = await _db.db.query(
+      'users',
+      where: 'id = ? OR email = ?',
+      whereArgs: [userId, email],
+      limit: 1,
+    );
+    return created.isEmpty ? null : AppUser.fromMap(created.first);
+  }
+
+  Future<void> _enqueueUserSync(
+    String userId, {
+    DatabaseExecutor? executor,
+  }) async {
+    final target = executor ?? _db.db;
+    final rows = await target.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final user = AppUser.fromMap(rows.first);
+    await _db.enqueueSync(
+      entityType: 'user',
+      entityId: userId,
+      operation: 'upsert',
+      payload: user.toSyncMap(),
+      executor: target,
+    );
   }
 
   Future<AppUser> register({
@@ -198,6 +415,25 @@ class AuthRepository {
       throw const AppException('An account with this email already exists.');
     }
 
+    // Create the shared credential first so the local id can double as the
+    // Firestore document id. When Firebase is unavailable (offline install) we
+    // fall back to a local-only account that is linked on the next online
+    // sign-in.
+    String? firebaseUid;
+    if (_firebase?.isAvailable == true) {
+      final created = await _firebase!.createAccount(
+        email: normalized,
+        password: password,
+      );
+      if (created.success) {
+        firebaseUid = created.uid;
+      } else if (created.errorCode == 'email-already-in-use') {
+        throw const AppException(
+          'An account with this email already exists. Sign in instead.',
+        );
+      }
+    }
+
     final now = DateTime.now();
     final nowIso = serializeDate(now);
     final salt = generateSalt();
@@ -218,7 +454,7 @@ class AuthRepository {
       );
     }
 
-    final userId = _db.newId();
+    final userId = firebaseUid ?? _db.newId();
     String? ngoId;
 
     await _db.db.transaction((txn) async {
@@ -248,7 +484,16 @@ class AuthRepository {
           payload: {
             'id': ngoId,
             'name': displayName,
+            'description': 'New partner application submitted through Donify.',
+            'cause_category': causeCategory.name,
+            'address': address ?? '',
+            'lat': lat,
+            'lng': lng,
             'verification_status': VerificationStatus.pending.name,
+            'contact_email': normalized,
+            'active': 1,
+            'created_at': nowIso,
+            'updated_at': nowIso,
           },
           executor: txn,
         );
@@ -274,16 +519,11 @@ class AuthRepository {
         'lat': lat,
         'lng': lng,
         'status': AccountStatus.active.name,
+        'firebase_uid': firebaseUid,
         'created_at': nowIso,
         'updated_at': nowIso,
       });
-      await _db.enqueueSync(
-        entityType: 'user',
-        entityId: userId,
-        operation: 'upsert',
-        payload: {'id': userId, 'name': name.trim(), 'role': role.name},
-        executor: txn,
-      );
+      await _enqueueUserSync(userId, executor: txn);
       await _db.recordAudit(
         actorId: userId,
         action: isNgo ? 'ngo.application_submitted' : 'user.registered',
@@ -490,6 +730,7 @@ class AuthRepository {
       entityType: 'user',
       entityId: userId,
     );
+    await _firebase?.updatePassword(newPassword);
     _db.notifyChanged();
   }
 
@@ -501,7 +742,7 @@ class AuthRepository {
   }) async {
     final rows = await _db.db.query(
       'users',
-      columns: ['id', 'name'],
+      columns: ['id', 'name', 'email'],
       where: 'id = ?',
       whereArgs: [userId],
       limit: 1,
@@ -549,6 +790,10 @@ class AuthRepository {
       entityId: userId,
       details: 'Administrator issued a temporary password.',
     );
+    final email = rows.first['email'] as String?;
+    if (email != null && email.isNotEmpty) {
+      await _firebase?.sendPasswordResetEmail(email);
+    }
     _db.notifyChanged();
     return temporary;
   }
@@ -559,6 +804,7 @@ class AuthRepository {
       await _db.db.delete('sessions', where: 'token = ?', whereArgs: [token]);
     }
     await _clearSession();
+    await _firebase?.signOut();
     _db.notifyChanged();
   }
 

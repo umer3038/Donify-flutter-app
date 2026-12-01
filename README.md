@@ -1,9 +1,9 @@
 # Donify
 
-Offline-first donation platform for donors, NGO partners and platform admins.
-Everything the app needs to run — accounts, NGOs, requests, donations,
-schedules, matches, metrics and the audit trail — lives in a local SQLite
-database, so the app is fully usable without a backend.
+Donify is an offline-first donation platform for donors, verified NGO partners
+and platform administrators. Accounts, NGOs, requests, donations, schedules,
+matches, notifications, metrics and the audit trail all live in a local SQLite
+database, so every screen works without a backend.
 
 ## Demo accounts
 
@@ -11,91 +11,125 @@ database, so the app is fully usable without a backend.
 | --- | --- | --- |
 | Donor | `donor@donify.org` | `pass123` |
 | NGO partner | `hope_ngo@donify.org` | `pass123` |
-| Platform admin | `admin@donify.org` | `admin123` |
 
-The seed also creates extra donors, a pending NGO partner application, a
-suspended helper and a second NGO account so the admin flows have something to
-review. Seeding is idempotent and only runs on first launch.
+Donor and NGO appear as one-tap shortcuts on the sign-in screen. The seeded
+**administrator account is deliberately not listed there** — sign in with the
+administrator email and password manually, then change the password from
+**Account → Change password** so the seeded credentials are no longer valid.
 
-## Features
+Every seeded account uses the security question **“What city is Donify based
+in?”** with the answer **`accra`** (case-insensitive). Use the “Forgot
+password?” link on the sign-in screen to try the recovery flow.
 
-- **Auth and roles** — donors, NGO partners and admins. Passwords are stored as
-  PBKDF2-SHA256 hashes with per-user salts, and the session is persisted in the
-  database, so relaunching keeps you signed in.
-- **Donations** — create one-time donations from the composer, see live,
-  explainable NGO matches before saving, then track pickup handoff.
+The seed also creates extra donors, a pending NGO application, a suspended
+helper and a second NGO so the admin flows have data to review. Seeding is
+idempotent and only runs on first launch.
+
+## What works
+
+- **Authentication** — registration for donors and NGO partners, persisted
+  sessions, five-attempt lockout, password change, security-question recovery
+  and administrator-issued temporary passwords.
+- **Donation lifecycle** — draft/queued/matched → awaiting pickup → in transit →
+  received → completed, with cancellation. Reserved request quantities are
+  released when a donation is cancelled or its handoff window expires.
+- **Handoff timer** — accepting a match starts a two-hour window. When it
+  expires, the donation returns to the donor's open donations, the NGO
+  commitment is released and both sides get an in-app notification.
 - **Schedules** — one-time, daily, weekly, biweekly and monthly giving with a
   date, time, category, quantity and optional end date. Donors can pause,
-  resume, edit and delete them; the admin panel sees all of them.
-- **Auto-donation rules** — "when NGO need X is open and I have Y, donate Z"
-  style rules with a 24-hour cooldown per rule.
-- **Matching** — a deterministic scoring engine that ranks open NGO requests by
-  category fit, quantity coverage, urgency, distance, deadline pressure and
-  NGO availability, showing a score plus the reasons behind it.
-- **Admin panel** — metrics, NGO verification (verify/reject/suspend), request
-  moderation, donation status changes/reassignment, schedule oversight with
-  "generate now", user role changes and suspension, and an audit trail.
+  resume, edit, delete and run schedules manually.
+- **Auto-donation rules** — category/urgency/quantity rules with a monthly cap
+  and a 24-hour cooldown, evaluated by the in-app automation engine.
+- **Explainable matching** — deterministic ranking by category fit, quantity
+  coverage, urgency, distance, deadline pressure and preferred NGO, with the
+  reasons shown in the UI.
+- **Notifications** — a persistent in-app centre with an unread badge for
+  handoffs, schedule runs, account/verification changes and admin password
+  resets. No push provider is required.
+- **Admin panel** — metrics, NGO verification/rejection/suspension, request
+  moderation, donation completion/cancellation/reassignment, schedule oversight,
+  user role changes, account suspension, password resets and an audit trail.
+- **NGO publishing gate** — an NGO must be verified and active before it can
+  publish requests or appear in donor matches.
+- **Category fairness cooldown** — after an NGO's request is fulfilled or
+  closed, it cannot publish another request in that category for one hour.
+  Reopening the request (for example when a handoff expires) lifts the
+  cooldown.
+- **Firebase sync** — SQLite stays the offline source of truth while Firebase
+  Auth, Firestore listeners and a durable outbox replicate users, NGOs,
+  requests, donations, schedules, rules, matches, notifications, cooldowns and
+  audit entries across devices. See [FIREBASE_SETUP.md](FIREBASE_SETUP.md).
 
 ## Architecture
 
 ```
 lib/
   app/            app shell, auth gate, Riverpod providers
-  core/           enums, formatting, hashing, geo, UI helpers, shared widgets
+  core/           enums, formatting, PBKDF2 hashing, geo, UI helpers, widgets
   data/
-    db/           AppDatabase (schema, migrations, change notifications), seed
-    repositories/ auth, ngo, donation, schedule, admin
-    sync/         outbox + RemoteApi seam (no-op by default)
+    db/           AppDatabase (schema v3, migrations, seed, change notifications)
+    repositories/ auth, ngo, donation, notification, schedule, admin
+    sync/         Firebase bootstrap, Firestore sync, outbox + RemoteApi seam
   domain/
-    models/       immutable models and view objects
+    models/       immutable models and joined view objects
     matching/     matching engine
     scheduling/   next-run calculator
     automation/   schedule + auto-rule evaluation
   features/
-    auth/         login, registration
+    auth/         login, registration, recovery, change password
     dashboard/    donor/NGO home, composer, detail, history, impact, schedules
     matching/     match cards
+    notifications/ notification centre and bell
     admin/        overview, NGOs, donations, schedules, users
   styles/         colours and text styles
 ```
 
-Data flows one way: screens watch Riverpod `StreamProvider`s, repositories read
-and write SQLite, and `AppDatabase.notifyChanged()` re-emits every watched
-stream. Nothing in the UI talks to the database directly.
+Screens watch Riverpod `StreamProvider`s, repositories read and write SQLite,
+and `AppDatabase.notifyChanged()` re-emits every watched stream. The UI never
+talks to the database directly.
 
 ### Offline-first and sync
 
-- The local database is the source of truth. Every write also appends to
-  `sync_outbox` and to `audit_logs` in the same transaction.
-- `SyncService` drains the outbox through a `RemoteApi`. The default
-  implementation is `NoopRemoteApi`, which reports "not configured", so the
-  outbox simply grows and the UI keeps working. Point `remoteApiProvider` at a
-  real implementation to start pushing.
-- Failed pushes keep their row, bump `attempts` and never block the UI.
+- The local database is the source of truth. Writes also append a complete row
+  to `sync_outbox` and `audit_logs`.
+- `SyncService` drains the outbox through a `RemoteApi`. If the backend is not
+  configured, `NoopRemoteApi` reports “not configured”, so the outbox grows
+  safely while the app stays fully usable.
+- Firestore rules require a signed-in user, so uploads wait until Firebase Auth
+  has a session; the service listens to the auth state and starts immediately
+  after sign-in.
+- With Firebase configured, Firestore snapshot listeners apply remote changes
+  into SQLite in real time. A launch/resume pull runs in dependency order so
+  parent rows exist first. Local writes are uploaded within about a second.
+- Conflicts use `updated_at` last-write-wins. Deletions are tombstoned with
+  `deleted_at` so an offline device cannot resurrect a removed row.
+- Failed pushes stay in the outbox with an incremented attempt count. Sessions
+  and password material never sync.
+- The project is wired to the Firebase project `donify-c35ab` (Android, iOS and
+  web configs are committed). Enable Email/Password in the console once, then
+  deploy `firestore.rules`; the full guide is in
+  [FIREBASE_SETUP.md](FIREBASE_SETUP.md).
 
-### Automation limitations
+### Security
 
-Due schedules and auto rules are evaluated:
+- Passwords and recovery answers are hashed with PBKDF2-HMAC-SHA256, a random
+  16-byte salt and a per-user iteration count. Debug/testing uses 12,000
+  iterations; release builds use 150,000. Existing hashes are transparently
+  upgraded on the next successful sign-in.
+- Five failed sign-ins lock the account for five minutes. Suspending an account
+  deletes its sessions immediately.
+- Password changes and administrator resets invalidate other sessions.
+- Recovery answers are normalized to lower case and compared in constant time.
+- The database is local to the device; hashes never appear in audit or sync
+  payloads.
 
-- at launch,
-- when the app returns to the foreground,
-- once a minute while the app is in the foreground,
-- and from explicit "Run now" buttons.
+### Schema migrations
 
-Runs are idempotent: a schedule run is keyed by `(schedule_id, scheduled_for)`
-with a unique index, and auto rules have a 24-hour cooldown recorded in the
-audit log. Background execution while the app is terminated is **not**
-promised — that would need platform scheduling (WorkManager/BGTaskScheduler) and
-a backend to be meaningful.
-
-### Matching
-
-`MatchingService.rank` accepts a donation draft and open requests, and returns
-sorted `ScoredMatch` values. It hard-filters unverified/inactive NGOs, closed
-requests, category mismatches and anything beyond the search radius, then scores
-what remains. Each match carries human-readable `reasons`, which is what the UI
-shows. `MatchingService` is an interface-shaped class, so the same call could be
-served by a remote model later without touching the screens.
+`AppDatabase.schemaVersion` is **3**. Version 1 and 2 databases are upgraded in
+place: security columns, Firebase UIDs, match/notification timestamps, NGO
+category cooldowns and sync tombstones are added. Existing accounts, donations
+and notifications are preserved.
 
 ## Running
 
@@ -103,48 +137,116 @@ served by a remote model later without touching the screens.
 flutter pub get
 flutter run            # Android / iOS / desktop
 flutter run -d chrome  # Web
-flutter test           # unit + widget tests
+flutter test
 flutter analyze
 ```
 
 Platform notes:
 
-- **Windows/Linux/macOS** use `sqflite_common_ffi`. Desktop builds need the
-  platform toolchain (Developer Mode on Windows for plugin symlinks).
-- **Web** needs `web/sqlite3.wasm` and `web/sqflite_sw.js`. Both are checked in;
-  to regenerate them run `dart run sqflite_common_ffi_web:setup`, or compile the
-  worker yourself with `dart compile js tool/sqflite_sw.dart -o web/sqflite_sw.js`.
-- The native SQLite binary for desktop/tests is fetched by the `sqlite3`
-  package's build hook on first run; it is cached in `.dart_tool/hooks_runner`.
+- **Windows/Linux/macOS** use `sqflite_common_ffi`. Windows desktop builds need
+  the Visual Studio “Desktop development with C++” workload; web and tests do
+  not.
+- **Web** needs `web/sqlite3.wasm` and `web/sqflite_sw.js`. Both are checked in.
+  To regenerate them run `dart run sqflite_common_ffi_web:setup`, or compile the
+  worker with
+  `dart compile js tool/sqflite_sw.dart -o web/sqflite_sw.js`.
+- Native desktop/test SQLite is fetched by the `sqlite3` build hook and cached
+  in `.dart_tool/hooks_runner`.
 
-Tests open an in-memory database (`AppDatabase.open(path: inMemoryDatabasePath)`)
-so they never touch the user's data.
+### Android release signing
+
+Release builds fall back to the debug key so `flutter build apk --release`
+works locally. For store builds:
+
+1. Create an upload keystore, for example
+   `keytool -genkey -v -keystore android/keystore/upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`.
+2. Copy `android/key.properties.example` to `android/key.properties` and fill in
+   the passwords and `storeFile` path.
+3. Run `flutter build appbundle --release`.
+
+`key.properties`, `*.jks` and `*.keystore` are Git-ignored.
+
+### Continuous integration
+
+The workflow at the workspace root (`.github/workflows/ci.yml`) runs
+`flutter analyze`, the full test suite and a release web build from
+`flutter_application_1/`.
 
 ## Data model
 
 | Table | Purpose |
 | --- | --- |
-| `users` | accounts, PBKDF2 hash + salt, role, NGO link, status |
+| `users` | account, PBKDF2 hash/salt/iterations, lockout, recovery question, role, NGO link |
 | `ngos` | partner profile, cause category, verification status, location |
 | `ngo_requests` | needs with category, quantity, urgency, deadline, status |
-| `donations` | donor gifts, assignment, status, schedule/rule provenance |
+| `donations` | gifts, assignment, lifecycle status, handoff expiry, provenance |
 | `schedules` | recurring or one-time giving plans and their next run |
 | `auto_rules` | automation triggers for a donor |
 | `matches` | scored donation ↔ NGO request pairs with reasons |
 | `sessions` | persisted sign-in |
-| `audit_logs` | every administrative and automated change |
-| `sync_outbox` | queued writes for a future backend |
+| `notifications` | per-user in-app notifications and read state |
+| `audit_logs` | administrative and automated changes |
+| `ngo_category_cooldowns` | one-hour same-category publishing block per NGO |
+| `sync_tombstones` | deleted remote rows that must not be resurrected |
+| `sync_outbox` | queued writes for Firebase or another backend |
 
-Schema version lives in `AppDatabase.schemaVersion`; bump it and add the
-migration to `AppDatabase.open` when the schema changes.
+## Automation limits
+
+Due schedules, stale handoffs and auto rules are evaluated at launch, on resume,
+once a minute while the app is in the foreground, and from explicit “Run now”
+buttons. Runs are idempotent: schedule runs are keyed by
+`(schedule_id, scheduled_for)` with a unique index, and auto rules use a 24-hour
+cooldown recorded in the audit log. Execution while the app is fully terminated
+is **not** promised; that needs platform background scheduling and a backend.
 
 ## Tests
 
-- `test/widget_test.dart` — donor, NGO and admin sign-in, invalid credentials,
-  and session persistence, all against an in-memory database.
-- `test/matching_service_test.dart` — ranking, hard filters, preferred NGO
-  bonus, score bounds and explanations.
-- `test/schedule_calculator_test.dart` — weekly/biweekly/monthly cadence, same
-  day handling, one-time expiry and end dates.
-- `test/automation_test.dart` — due-schedule materialisation, schedule-run
-  idempotency, manual runs, and the audit/outbox trail.
+- `test/widget_test.dart` — donor, NGO and admin sign-in, invalid credentials and
+  session persistence against an in-memory database.
+- `test/auth_test.dart` — demo credentials, lockout, password change, recovery,
+  admin reset, NGO registration and duplicate email rejection.
+- `test/lifecycle_test.dart` — handoff expiry/release, drop-off, receipt,
+  completion, cancellation, match acceptance and notification read state.
+- `test/migration_test.dart` — v1 → v3 schema migration without losing accounts.
+- `test/sync_test.dart` — last-write-wins, tombstones, cooldown sync, prompt
+  upload after a write and outbox replay against an in-memory remote.
+- `test/cooldown_test.dart` — one-hour category block, close/fulfil triggers and
+  release when a request reopens.
+- `test/matching_service_test.dart` — ranking, hard filters, preferred NGO bonus,
+  score bounds and explanations.
+- `test/schedule_calculator_test.dart` — cadence, same-day handling, one-time
+  expiry and end dates.
+- `test/automation_test.dart` — due-schedule materialisation, idempotency, manual
+  runs and the audit/outbox trail.
+
+## Live-backend verification
+
+The project `donify-c35ab` is wired in and was exercised end to end:
+
+- First-run seed rows are queued and uploaded, so Firestore holds users, NGOs,
+  requests, donations, schedules, rules, matches, notifications and audit
+  entries (7 users, 4 NGOs, 7 requests, 4 donations, 2 schedules, 2 rules).
+- Download path verified by editing a request title in Firestore: the open app
+  updated the donor feed within seconds through the snapshot listener.
+- Synced user documents contain profile fields only — no password hash, salt,
+  recovery answer or lockout counter.
+
+## Known limitations
+
+- **Firestore rules are demo-grade.** Any signed-in user can write the shared
+  collections. Production needs Cloud Functions or custom claims so only the
+  right roles can verify NGOs, assign donations or reset accounts.
+- **The seeded administrator** (`admin@donify.org`) exists on every install and
+  its password is in `lib/data/db/seed.dart`. Change it after first sign-in, or
+  remove the seed before distributing the app.
+- **Notifications are in-app only.** There is no push/FCM delivery, so nothing
+  arrives while the app is closed.
+- **Background work stops with the app.** Sync and the automation scheduler run
+  on launch, on resume, every 30 seconds in the foreground and on demand — not
+  while the process is terminated.
+- **The Firebase project is committed** (`donify-c35ab`). Point the app at your
+  own project with `flutterfire configure` before publishing a fork.
+- iOS and Windows builds were not compiled here (no macOS host and the Windows
+  C++ workload is missing on this machine).
+
+

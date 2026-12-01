@@ -282,13 +282,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ? null
                           : () => _useDemo('hope_ngo@donify.org', 'pass123'),
                     ),
-                    ActionChip(
-                      avatar: const Icon(Icons.admin_panel_settings, size: 16),
-                      label: const Text('Admin'),
-                      onPressed: _loading
-                          ? null
-                          : () => _useDemo('admin@donify.org', 'admin123'),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 24),

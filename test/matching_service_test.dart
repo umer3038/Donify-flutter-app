@@ -1,8 +1,8 @@
-import 'package:flutter_application_1/core/enums.dart';
-import 'package:flutter_application_1/domain/matching/matching_service.dart';
-import 'package:flutter_application_1/domain/models/match.dart';
-import 'package:flutter_application_1/domain/models/ngo.dart';
-import 'package:flutter_application_1/domain/models/ngo_request.dart';
+import 'package:donify/core/enums.dart';
+import 'package:donify/domain/matching/matching_service.dart';
+import 'package:donify/domain/models/match.dart';
+import 'package:donify/domain/models/ngo.dart';
+import 'package:donify/domain/models/ngo_request.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

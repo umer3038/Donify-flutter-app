@@ -1,5 +1,5 @@
-import 'package:flutter_application_1/core/enums.dart';
-import 'package:flutter_application_1/domain/scheduling/schedule_calculator.dart';
+import 'package:donify/core/enums.dart';
+import 'package:donify/domain/scheduling/schedule_calculator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

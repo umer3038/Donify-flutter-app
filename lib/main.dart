@@ -4,14 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app/app.dart';
 import 'app/providers.dart';
 import 'data/db/app_database.dart';
+import 'data/sync/firebase_bootstrap.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
+    final firebase = await FirebaseBootstrap.initialize();
     final database = await AppDatabase.open();
     runApp(
       ProviderScope(
-        overrides: [databaseProvider.overrideWithValue(database)],
+        overrides: [
+          databaseProvider.overrideWithValue(database),
+          remoteApiProvider.overrideWithValue(firebase.remote),
+        ],
         child: const DonifyApp(),
       ),
     );

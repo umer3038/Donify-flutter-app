@@ -25,10 +25,49 @@ class AdminDonationsScreen extends ConsumerStatefulWidget {
 class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
   DonationStatus? _filter;
 
+  Future<bool> _confirm({
+    required String title,
+    required String message,
+    required String confirmLabel,
+    bool destructive = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(backgroundColor: Colors.red.shade700)
+                : null,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
   Future<void> _setStatus(
     DonationView view,
     DonationStatus status,
   ) async {
+    if (status == DonationStatus.completed) {
+      final confirmed = await _confirm(
+        title: 'Complete this donation?',
+        message:
+            'This marks "${view.donation.title}" as completed and notifies the '
+            'donor and NGO.',
+        confirmLabel: 'Mark completed',
+      );
+      if (!confirmed) return;
+    }
     try {
       await ref
           .read(donationRepositoryProvider)
@@ -45,6 +84,15 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
   }
 
   Future<void> _cancel(DonationView view) async {
+    final confirmed = await _confirm(
+      title: 'Cancel this donation?',
+      message:
+          'The reserved quantity is released and the donor and NGO are '
+          'notified. This cannot be undone.',
+      confirmLabel: 'Cancel donation',
+      destructive: true,
+    );
+    if (!confirmed) return;
     try {
       await ref
           .read(donationRepositoryProvider)
@@ -325,7 +373,7 @@ class _AdminDonationCard extends StatelessWidget {
                       value: 'matches',
                       child: Text('Recompute matches'),
                     ),
-                    if (!donation.status.isFinished)
+                    if (donation.status.canCancel)
                       const PopupMenuItem(
                         value: 'cancel',
                         child: Text('Cancel donation'),

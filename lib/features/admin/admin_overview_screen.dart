@@ -40,13 +40,15 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
 
   Future<void> _flushSync() async {
     try {
-      final report = await ref.read(syncServiceProvider).flush();
+      final report = await ref.read(syncServiceProvider).syncNow();
       if (!mounted) return;
       showMessage(
         context,
         report.online
-            ? 'Synced ${report.pushed} change(s), ${report.remaining} pending.'
-            : 'Offline mode — ${report.remaining} change(s) queued locally.',
+            ? 'Synced ${report.pushed} upload(s) and '
+                  '${report.pulled} download(s), '
+                  '${report.remaining} pending.'
+            : 'Not syncing — ${report.remaining} change(s) queued locally.',
       );
     } catch (error) {
       if (mounted) showError(context, error);

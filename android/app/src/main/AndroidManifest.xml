@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Firebase Auth and Firestore need network access in release builds too;
+         Flutter only adds this to the debug/profile manifests by default. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="flutter_application_1"
+        android:label="Donify"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

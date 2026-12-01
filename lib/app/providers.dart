@@ -8,12 +8,14 @@ import '../data/repositories/donation_repository.dart';
 import '../data/repositories/ngo_repository.dart';
 import '../data/repositories/notification_repository.dart';
 import '../data/repositories/schedule_repository.dart';
+import '../data/sync/firebase_auth_service.dart';
 import '../data/sync/remote_api.dart';
 import '../data/sync/sync_service.dart';
 import '../domain/automation/automation_engine.dart';
 import '../domain/matching/matching_service.dart';
 import '../domain/models/app_notification.dart';
 import '../domain/models/auto_rule.dart';
+import '../domain/models/cooldown.dart';
 import '../domain/models/donation.dart';
 import '../domain/models/match.dart';
 import '../domain/models/metrics.dart';
@@ -29,7 +31,15 @@ final databaseProvider = Provider<AppDatabase>((ref) {
 });
 
 final authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => AuthRepository(ref.watch(databaseProvider)),
+  (ref) => AuthRepository(
+    ref.watch(databaseProvider),
+    firebase: ref.watch(firebaseAuthServiceProvider),
+    remote: ref.watch(remoteApiProvider),
+  ),
+);
+
+final firebaseAuthServiceProvider = Provider<FirebaseAuthService>(
+  (ref) => FirebaseAuthService(),
 );
 
 final matchingServiceProvider = Provider<MatchingService>(
@@ -127,6 +137,12 @@ final ngoRequestsProvider =
       (ref, ngoId) => ref.watch(ngoRepositoryProvider).watchRequestViews(
         ngoId: ngoId,
       ),
+    );
+
+final ngoCooldownsProvider =
+    StreamProvider.family<List<CategoryCooldown>, String>(
+      (ref, ngoId) =>
+          ref.watch(databaseProvider).watchCooldowns(ngoId),
     );
 
 // ---------------------------------------------------------------- Donations

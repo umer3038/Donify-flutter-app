@@ -1,0 +1,164 @@
+# Firebase sync setup
+
+Donify is offline-first: every screen reads from SQLite, and Firebase is the
+shared replication layer. The app works exactly as before when Firebase is not
+configured. Once it is configured, changes are uploaded from a durable outbox
+and remote changes are streamed back into SQLite in real time.
+
+## 1. Current state of this workspace
+
+The app is already bound to the Firebase project **`donify-c35ab`**:
+
+| Item | Status |
+| --- | --- |
+| `lib/firebase_options.dart` | Real Android, iOS and Web options |
+| `android/app/google-services.json` | Present (`org.donify.app`) |
+| `ios/Runner/GoogleService-Info.plist` | Present and added to the Runner resources |
+| `android/settings.gradle.kts` + `android/app/build.gradle.kts` | `com.google.gms.google-services` plugin wired |
+| `.firebaserc` | Defaults to `donify-c35ab` |
+| Firestore database | Created (Native mode) |
+| `firestore.rules` | Deployed |
+| Email/Password provider | Enabled and verified with a real sign-in |
+
+### Email/Password sign-in
+
+Email/Password is enabled in the console, so the CLI Admin API now returns
+`INVALID_LOGIN_CREDENTIALS` for unknown emails instead of
+`CONFIGURATION_NOT_FOUND`.
+
+If you ever point the app at a new project, enable it first:
+
+1. Open <https://console.firebase.google.com/project/donify-c35ab/authentication/providers>
+2. **Get started** if prompted → **Email/Password → Enable → Save**.
+3. Under **Authentication → Settings → Authorized domains**, add every host the
+   web build is served from (`localhost` is pre-authorised).
+
+Until a provider is enabled, the app still works — it stays on local SQLite and
+the outbox keeps every write queued.
+
+## 2. Regenerating the configuration
+
+If you add platforms or rotate apps, from `flutter_application_1/`:
+
+```bash
+dart pub global activate flutterfire_cli
+flutterfire configure --project donify-c35ab
+```
+
+That overwrites `lib/firebase_options.dart` and the native config files with
+fresh values. The committed files already match this project, so it is only
+needed after console changes.
+
+### Android and iOS extras
+
+The Gradle plugin is already registered (`com.google.gms.google-services`
+`4.4.4` in `android/settings.gradle.kts`, applied in
+`android/app/build.gradle.kts`). The iOS plist is part of the Runner target, so
+`flutter build ios` bundles it. Run `pod install` inside `ios/` after pulling
+new plugins.
+
+## 3. Deploying the security rules
+
+```bash
+firebase deploy --only firestore:rules --project donify-c35ab
+```
+
+The baseline rules allow signed-in users to read the shared workspace. For a
+public launch, move privileged writes (donation assignment, NGO verification)
+behind Cloud Functions or custom claims.
+
+## 4. Build and run
+
+```bash
+flutter pub get
+flutter run -d chrome
+```
+
+On first launch after the upgrade, existing installs migrate SQLite to schema
+v3 (Firebase UID, cooldowns, tombstones) without losing local data.
+
+## How sync works
+
+- **Collections:** `donify_users`, `donify_ngos`, `donify_ngo_requests`,
+  `donify_donations`, `donify_schedules`, `donify_auto_rules`,
+  `donify_matches`, `donify_notifications`, `donify_audit_logs`,
+  `donify_cooldowns`.
+- **Writes:** repositories write SQLite first and append a complete row to
+  `sync_outbox`. The uploader drains the outbox on launch, on resume, within
+  about a second of any local write, every 30 seconds as a safety net, and on
+  the admin **Sync now** button.
+- **First run:** the demo seed is queued as well, so a new install uploads the
+  full starter workspace instead of leaving it device-local.
+- **Reads:** Firestore snapshot listeners apply each document into SQLite.
+  A launch/resume pull runs in dependency order (users → NGOs → requests →
+  donations …) so foreign keys exist before child rows.
+- **Conflicts:** every document carries `updated_at`. The newest timestamp
+  wins; local edits newer than the remote document are kept and uploaded.
+- **Deletes:** queued as tombstones (`deleted_at`) so an offline device cannot
+  resurrect deleted schedules, rules or notifications.
+- **Sessions and credentials never sync.** Password hashes, salts, recovery
+  answers and lockout counters stay in the device SQLite database. Firebase
+  Auth holds the shared credential.
+
+## Authentication
+
+- New accounts are created in Firebase Auth when it is configured; the local
+  SQLite row mirrors the profile (name, role, NGO link, status).
+- Local PBKDF2 sign-in remains the offline fallback. If the local password is
+  stale, the app attempts Firebase Auth and refreshes the local hash on success.
+- Accounts created before Firebase was enabled are linked automatically on
+  their next online sign-in.
+- On a new device, the first sign-in for an account created elsewhere uses
+  Firebase Auth and downloads the profile before opening the dashboard.
+- Demo accounts (`donor@donify.org`, `hope_ngo@donify.org`,
+  `admin@donify.org`) remain local seed accounts. Their first online sign-in
+  links them to Firebase if the email is available.
+- Self-service password changes update Firebase when a session is present.
+  Administrator resets apply locally and also trigger a Firebase password
+  reset email when Firebase is configured.
+
+## NGO verification and category cooldown
+
+- Registration creates an NGO with `verification_status = pending`.
+- Pending NGOs can browse but cannot publish requests, receive donations or
+  appear in donor matching.
+- An administrator must verify the NGO from **Admin → NGOs**.
+- When a request is fulfilled (by accepted donations) or closed, the same NGO
+  cannot publish another request in that category for **one hour**. The
+  cooldown is stored in `ngo_category_cooldowns` and syncs to every device.
+- If the request reopens because a handoff expired or a donation was cancelled,
+  the cooldown is removed automatically.
+
+## Sync gating
+
+Firestore rules require a signed-in user, so the outbox is drained only once
+Firebase Auth reports a session. `SyncService` listens to the auth state and
+starts uploading/pulling as soon as sign-in succeeds — no restart needed. Rows
+queued before sign-in simply stay in `sync_outbox`.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Sync count stays flat after login | Email/Password provider not enabled in the Firebase console (see step 1). |
+| `permission-denied` in logs | Deploy `firestore.rules`; confirm the user is signed in to Firebase. |
+| Sign-in works offline, not online | The Firebase account may use a different password; change it while online or use password recovery. |
+| Sync count does not drop | Inspect `sync_outbox.last_error` in the admin panel; usually rules or network. |
+| Web sign-in fails with `auth/unauthorized-domain` | Add the host (for example `localhost`) under Firebase **Authentication → Settings → Authorized domains**. |
+| Windows build fails with symlink error | Enable Windows **Developer Mode** so Flutter can create plugin links. |
+
+## Verification
+
+`flutter analyze`, `flutter test` (48 tests) and `flutter build web --release`
+pass. Against `donify-c35ab`, the following were confirmed with real network
+calls:
+
+- Firebase initialises on web; the JS SDK loads with no console errors.
+- A demo account signs in, is created in Firebase Auth, and its profile plus all
+  seeded rows are written to the `donify_*` collections.
+- Editing a request document in Firestore updates the running app within
+  seconds via the snapshot listener.
+- Synced user documents contain profile fields only (no hashes or answers).
+
+Still device-dependent: a two-phone test, push-style background sync while the
+app is terminated, and App Store / Play Console signing.

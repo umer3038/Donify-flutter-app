@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../core/ui_helpers.dart';
 import '../../core/widgets/app_widgets.dart';
@@ -38,7 +37,14 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
     }
     final ngo = await ref.read(ngoRepositoryProvider).findNgo(ngoId);
     if (!mounted) return;
-    if (ngo == null || !ngo.verificationStatus.canReceiveDonations) {
+    if (ngo == null || !ngo.active) {
+      showMessage(
+        context,
+        'This NGO account is suspended and cannot publish requests.',
+      );
+      return;
+    }
+    if (!ngo.verificationStatus.canReceiveDonations) {
       showMessage(
         context,
         'Your organisation must be verified before publishing requests.',
@@ -59,7 +65,8 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
         title: const Text('Close this request?'),
         content: Text(
           'Donors will no longer see "${view.request.title}". '
-          'You can publish a new request at any time.',
+          'To keep the platform fair, ${view.request.category.label.toLowerCase()} '
+          'requests can be published again after a one-hour cooldown.',
         ),
         actions: [
           TextButton(
@@ -104,9 +111,13 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
     }
 
     final async = ref.watch(ngoRequestsProvider(ngoId));
+    final cooldowns =
+        ref.watch(ngoCooldownsProvider(ngoId)).asData?.value ?? const [];
     final ngo = ref.watch(ngoProvider(ngoId)).asData?.value;
     final verified =
         ngo?.verificationStatus.canReceiveDonations ?? false;
+    final active = ngo?.active ?? false;
+    final canPublish = verified && active;
     final requests = async.asData?.value ?? const <NgoRequestView>[];
     final visible = _openOnly
         ? requests.where((view) => view.request.isOpen).toList()
@@ -145,13 +156,13 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: verified ? _createRequest : null,
+                onPressed: canPublish ? _createRequest : null,
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('New'),
               ),
             ],
           ),
-          if (!verified) ...[
+          if (!canPublish) ...[
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(14),
@@ -161,17 +172,74 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.pending_actions, color: AppColors.amberText),
+                  Icon(
+                    active
+                        ? Icons.pending_actions
+                        : Icons.pause_circle_outline,
+                    color: AppColors.amberText,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       ngo == null
                           ? 'Loading your organisation…'
-                          : 'Your organisation is ${ngo.verificationStatus.label.toLowerCase()}. '
-                                'You can publish requests once an administrator verifies it.',
+                          : !active
+                          ? 'Your organisation is suspended. Contact the Donify '
+                                'administrator before publishing new requests.'
+                          : 'Your organisation is '
+                                '${ngo.verificationStatus.label.toLowerCase()}. '
+                                'You can publish requests once an administrator '
+                                'verifies it.',
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
+                ],
+              ),
+            ),
+          ],
+          if (cooldowns.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.hourglass_bottom,
+                        size: 18,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Category cooldown',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  for (final cooldown in cooldowns)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '${cooldown.category.label} requests open again at '
+                        '${formatTime(cooldown.expiresAt)} '
+                        '(${formatRelative(cooldown.expiresAt)}).',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -195,7 +263,7 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
                 message:
                     'Describe what your community needs and verified donors will be matched to it.',
                 actionLabel: 'Create a request',
-                onAction: verified ? _createRequest : null,
+                onAction: canPublish ? _createRequest : null,
               ),
             )
           else
@@ -209,7 +277,7 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
             ),
         ],
       ),
-      canPublish: verified,
+      canPublish: canPublish,
     );
   }
 

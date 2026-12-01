@@ -6,7 +6,10 @@ import '../../core/hash_runner.dart';
 import '../../core/hashing.dart';
 
 /// Idempotent demo data so every new install has a coherent, browsable state.
-Future<void> seedDemoData(Database db, String Function() newId) async {
+///
+/// Returns `true` when this call inserted the demo rows, so the caller can
+/// queue them for remote sync.
+Future<bool> seedDemoData(Database db, String Function() newId) async {
   final alreadySeeded = await db.query(
     'app_meta',
     columns: ['value'],
@@ -14,7 +17,7 @@ Future<void> seedDemoData(Database db, String Function() newId) async {
     whereArgs: ['seeded'],
     limit: 1,
   );
-  if (alreadySeeded.isNotEmpty) return;
+  if (alreadySeeded.isNotEmpty) return false;
 
   final now = DateTime.now();
   final nowIso = serializeDate(now);
@@ -242,12 +245,13 @@ Future<void> seedDemoData(Database db, String Function() newId) async {
       title: 'Hot meal boxes for the community kitchen',
       category: ItemCategory.food,
       requested: 30,
-      fulfilled: 8,
+      fulfilled: 28,
       unit: 'meal boxes',
       urgency: Urgency.critical,
       description:
           'We are serving 120 people this week and need ready-to-eat meal boxes by Friday.',
       neededInDays: 2,
+      status: RequestStatus.partiallyFulfilled,
     );
     await insertRequest(
       id: 'req-water',
@@ -508,7 +512,7 @@ Future<void> seedDemoData(Database db, String Function() newId) async {
       'ngo_id': 'ngo-hope',
       'score': 0.93,
       'reasons':
-          'Food category match||Critical urgency||Covers 20 of 22 remaining||2.3 km away||Needed by '
+          'Food category match||Critical urgency||Covers 20 of 28 pledged||2.3 km away||Needed by '
               '${formatDate(now.add(const Duration(days: 2)))}',
       'status': MatchStatus.accepted.name,
       'created_at': nowIso,
@@ -615,6 +619,7 @@ Future<void> seedDemoData(Database db, String Function() newId) async {
     await txn.insert('app_meta', {'key': 'seeded', 'value': '1'});
     await txn.insert('app_meta', {'key': 'seeded_at', 'value': nowIso});
   });
+  return true;
 }
 
 DateTime _nextWeekday(int weekday, int minutes, DateTime from) {

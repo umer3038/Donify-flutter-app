@@ -6,6 +6,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/enums.dart';
 import '../../core/formatting.dart';
+import '../../domain/models/cooldown.dart';
+import '../../domain/models/user.dart';
 import 'database_factory.dart';
 import 'seed.dart';
 
@@ -19,9 +21,14 @@ class AppDatabase {
   final Database db;
   final _listeners = <void Function()>{};
   final _streams = <StreamController<dynamic>>{};
+  final _changeSignal = StreamController<void>.broadcast();
   final _uuid = const Uuid();
 
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
+
+  /// How long an NGO must wait before publishing another request in the same
+  /// category after fulfilling or closing one.
+  static const Duration categoryCooldownDuration = Duration(hours: 1);
 
   static Future<AppDatabase> open({
     DatabaseFactory? factory,
@@ -50,42 +57,67 @@ class AppDatabase {
     );
     final appDatabase = AppDatabase._(database);
     if (seed) {
-      await seedDemoData(database, appDatabase.newId);
+      final seeded = await seedDemoData(database, appDatabase.newId);
+      // Demo rows are inserted directly, so they would otherwise never reach
+      // the shared backend. Queue them once so every device sees the same
+      // starting workspace.
+      if (seeded) {
+        await appDatabase.enqueueAllRowsForSync();
+      }
     }
     return appDatabase;
   }
 
+  static Future<bool> _tableExists(Database db, String table) async {
+    final rows = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+      [table],
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Adds a column only when both the table and the column are missing.
+  ///
+  /// `ALTER TABLE ... ADD COLUMN` is not idempotent in SQLite, and very old or
+  /// partially restored databases may not contain every table, so every step is
+  /// guarded instead of relying solely on the version number.
+  static Future<void> _addColumnIfMissing(
+    Database db,
+    String table,
+    String column,
+    String definition,
+  ) async {
+    if (!await _tableExists(db, table)) return;
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    if (columns.any((row) => row['name'] == column)) return;
+    await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+  }
+
   /// Applies incremental schema changes for existing installs.
   ///
-  /// Every step is written defensively: `ALTER TABLE ... ADD COLUMN` cannot be
-  /// made idempotent in SQLite, so each step is only guarded by the version
-  /// number and must never be reordered once released.
+  /// Steps are versioned and must never be reordered once released.
   static Future<void> _migrate(
     Database db,
     int oldVersion,
     int newVersion,
   ) async {
     if (oldVersion < 2) {
-      await db.execute(
-        'ALTER TABLE users ADD COLUMN password_iterations '
+      await _addColumnIfMissing(
+        db,
+        'users',
+        'password_iterations',
         'INTEGER NOT NULL DEFAULT 12000',
       );
-      await db.execute(
-        'ALTER TABLE users ADD COLUMN failed_attempts '
+      await _addColumnIfMissing(
+        db,
+        'users',
+        'failed_attempts',
         'INTEGER NOT NULL DEFAULT 0',
       );
-      await db.execute(
-        'ALTER TABLE users ADD COLUMN locked_until TEXT',
-      );
-      await db.execute(
-        'ALTER TABLE users ADD COLUMN recovery_question TEXT',
-      );
-      await db.execute(
-        'ALTER TABLE users ADD COLUMN recovery_answer_hash TEXT',
-      );
-      await db.execute(
-        'ALTER TABLE users ADD COLUMN recovery_answer_salt TEXT',
-      );
+      await _addColumnIfMissing(db, 'users', 'locked_until', 'TEXT');
+      await _addColumnIfMissing(db, 'users', 'recovery_question', 'TEXT');
+      await _addColumnIfMissing(db, 'users', 'recovery_answer_hash', 'TEXT');
+      await _addColumnIfMissing(db, 'users', 'recovery_answer_salt', 'TEXT');
       await db.execute('''
         CREATE TABLE IF NOT EXISTS notifications (
           id TEXT PRIMARY KEY,
@@ -109,6 +141,42 @@ class AppDatabase {
         'ON notifications (user_id, read_at)',
       );
     }
+    if (oldVersion < 3) {
+      await _addColumnIfMissing(db, 'users', 'firebase_uid', 'TEXT');
+      await _addColumnIfMissing(db, 'matches', 'updated_at', 'TEXT');
+      await _addColumnIfMissing(db, 'notifications', 'updated_at', 'TEXT');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS ngo_category_cooldowns (
+          ngo_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          request_id TEXT,
+          reason TEXT NOT NULL DEFAULT '',
+          started_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          PRIMARY KEY (ngo_id, category)
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          deleted_at TEXT NOT NULL,
+          PRIMARY KEY (entity_type, entity_id)
+        )
+      ''');
+      await db.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid '
+        'ON users (firebase_uid) WHERE firebase_uid IS NOT NULL',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_cooldowns_expiry '
+        'ON ngo_category_cooldowns (expires_at)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_tombstones_deleted '
+        'ON sync_tombstones (deleted_at)',
+      );
+    }
   }
 
   /// Used by widget tests before the app is bootstrapped.
@@ -125,13 +193,23 @@ class AppDatabase {
   String newId() => _uuid.v4();
 
   Future<void> close() async {
-    for (final controller in List<StreamController<dynamic>>.from(_streams)) {
-      await controller.close();
-    }
+    final controllers = List<StreamController<dynamic>>.from(_streams);
     _streams.clear();
     _listeners.clear();
+    // Closing the controllers is best-effort: a subscription that is paused
+    // (for example a Riverpod provider torn down with the widget tree) would
+    // otherwise keep the returned future pending forever and block the
+    // database from closing.
+    for (final controller in controllers) {
+      unawaited(controller.close());
+    }
+    unawaited(_changeSignal.close());
     await db.close();
   }
+
+  /// Fires after every local write so sync can upload promptly instead of
+  /// waiting for the next periodic drain.
+  Stream<void> get changes => _changeSignal.stream;
 
   /// Emits the initial value immediately and re-queries after every write.
   Stream<T> watch<T>(Future<T> Function() load) {
@@ -160,6 +238,7 @@ class AppDatabase {
   }
 
   void notifyChanged() {
+    if (!_changeSignal.isClosed) _changeSignal.add(null);
     for (final listener in List<void Function()>.from(_listeners)) {
       listener();
     }
@@ -173,7 +252,8 @@ class AppDatabase {
     String details = '',
     DatabaseExecutor? executor,
   }) async {
-    await (executor ?? db).insert('audit_logs', {
+    final target = executor ?? db;
+    final row = <String, Object?>{
       'id': newId(),
       'actor_id': actorId,
       'action': action,
@@ -181,7 +261,15 @@ class AppDatabase {
       'entity_id': entityId,
       'details': details,
       'created_at': serializeDate(DateTime.now()),
-    });
+    };
+    await target.insert('audit_logs', row);
+    await enqueueSync(
+      entityType: 'audit_log',
+      entityId: row['id']! as String,
+      operation: 'upsert',
+      payload: row,
+      executor: target,
+    );
   }
 
   Future<void> enqueueSync({
@@ -204,6 +292,357 @@ class AppDatabase {
     });
   }
 
+  /// Queues the current SQLite row for an entity so remote devices always
+  /// receive a complete document (partial payloads cannot be replayed into a
+  /// fresh database because most columns are `NOT NULL`).
+  Future<void> enqueueRow({
+    required String entityType,
+    required String table,
+    required String id,
+    String idColumn = 'id',
+    DatabaseExecutor? executor,
+  }) async {
+    final target = executor ?? db;
+    final rows = await target.query(
+      table,
+      where: '$idColumn = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await enqueueSync(
+      entityType: entityType,
+      entityId: id,
+      operation: 'upsert',
+      payload: rows.first,
+      executor: target,
+    );
+  }
+
+  /// Queues every row currently stored locally.
+  ///
+  /// Used once after first-run seeding so demo content reaches the backend
+  /// instead of staying device-local. User rows use [AppUser.toSyncMap] so
+  /// credentials are never uploaded.
+  Future<void> enqueueAllRowsForSync() async {
+    for (final entityType in syncEntityOrder) {
+      final table = entityTables[entityType];
+      if (table == null) continue;
+      final rows = await db.query(table);
+      for (final row in rows) {
+        final id = row['id'] as String?;
+        if (id == null) continue;
+        if (entityType == 'user') {
+          await enqueueSync(
+            entityType: entityType,
+            entityId: id,
+            operation: 'upsert',
+            payload: AppUser.fromMap(row).toSyncMap(),
+          );
+        } else {
+          await enqueueRow(entityType: entityType, table: table, id: id);
+        }
+      }
+    }
+  }
+
+  /// Queues a deletion and records a local tombstone so a stale remote copy
+  /// cannot resurrect the row.
+  Future<void> enqueueDelete({
+    required String entityType,
+    required String entityId,
+    Map<String, Object?> payload = const {},
+    DatabaseExecutor? executor,
+  }) async {
+    final target = executor ?? db;
+    await recordTombstone(
+      entityType: entityType,
+      entityId: entityId,
+      executor: target,
+    );
+    await enqueueSync(
+      entityType: entityType,
+      entityId: entityId,
+      operation: 'delete',
+      payload: {...payload, 'entity_id': entityId},
+      executor: target,
+    );
+  }
+
+  Future<void> recordTombstone({
+    required String entityType,
+    required String entityId,
+    DateTime? deletedAt,
+    DatabaseExecutor? executor,
+  }) async {
+    await (executor ?? db).insert('sync_tombstones', {
+      'entity_type': entityType,
+      'entity_id': entityId,
+      'deleted_at': serializeDate(deletedAt ?? DateTime.now()),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // ------------------------------------------------------- Category cooldown
+
+  /// Starts (or restarts) the one-hour same-category cooldown for an NGO.
+  Future<void> startCategoryCooldown({
+    required String ngoId,
+    required ItemCategory category,
+    String? requestId,
+    String reason = '',
+    DateTime? startedAt,
+    DatabaseExecutor? executor,
+  }) async {
+    final target = executor ?? db;
+    final start = startedAt ?? DateTime.now();
+    final cooldown = CategoryCooldown(
+      ngoId: ngoId,
+      category: category,
+      requestId: requestId,
+      reason: reason,
+      startedAt: start,
+      expiresAt: start.add(categoryCooldownDuration),
+    );
+    await target.insert(
+      'ngo_category_cooldowns',
+      cooldown.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await enqueueSync(
+      entityType: 'cooldown',
+      entityId: cooldown.id,
+      operation: 'upsert',
+      payload: cooldown.toMap(),
+      executor: target,
+    );
+  }
+
+  Future<CategoryCooldown?> activeCooldown({
+    required String ngoId,
+    required ItemCategory category,
+    DateTime? at,
+  }) async {
+    final now = at ?? DateTime.now();
+    final rows = await db.query(
+      'ngo_category_cooldowns',
+      where: 'ngo_id = ? AND category = ? AND expires_at > ?',
+      whereArgs: [ngoId, category.name, serializeDate(now)],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : CategoryCooldown.fromMap(rows.first);
+  }
+
+  Stream<List<CategoryCooldown>> watchCooldowns(String ngoId) =>
+      watch(() => listCooldowns(ngoId: ngoId));
+
+  Future<List<CategoryCooldown>> listCooldowns({
+    String? ngoId,
+    DateTime? at,
+  }) async {
+    final now = at ?? DateTime.now();
+    final rows = await db.query(
+      'ngo_category_cooldowns',
+      where: ngoId == null
+          ? 'expires_at > ?'
+          : 'ngo_id = ? AND expires_at > ?',
+      whereArgs: ngoId == null
+          ? [serializeDate(now)]
+          : [ngoId, serializeDate(now)],
+      orderBy: 'expires_at ASC',
+    );
+    return rows.map(CategoryCooldown.fromMap).toList();
+  }
+
+  /// Removes a cooldown whose originating request was reopened (for example a
+  /// handoff expired and the reserved quantity was released).
+  Future<void> clearCategoryCooldownForRequest(
+    String requestId, {
+    DatabaseExecutor? executor,
+  }) async {
+    final target = executor ?? db;
+    final rows = await target.query(
+      'ngo_category_cooldowns',
+      where: 'request_id = ?',
+      whereArgs: [requestId],
+    );
+    if (rows.isEmpty) return;
+    await target.delete(
+      'ngo_category_cooldowns',
+      where: 'request_id = ?',
+      whereArgs: [requestId],
+    );
+    for (final row in rows) {
+      final cooldown = CategoryCooldown.fromMap(row);
+      await recordTombstone(
+        entityType: 'cooldown',
+        entityId: cooldown.id,
+        executor: target,
+      );
+      await enqueueSync(
+        entityType: 'cooldown',
+        entityId: cooldown.id,
+        operation: 'delete',
+        payload: cooldown.toMap(),
+        executor: target,
+      );
+    }
+  }
+
+  // ----------------------------------------------------------- Remote sync
+
+  static const Map<String, String> entityTables = {
+    'user': 'users',
+    'ngo': 'ngos',
+    'ngo_request': 'ngo_requests',
+    'donation': 'donations',
+    'schedule': 'schedules',
+    'auto_rule': 'auto_rules',
+    'match': 'matches',
+    'notification': 'notifications',
+    'audit_log': 'audit_logs',
+    'cooldown': 'ngo_category_cooldowns',
+  };
+
+  /// Entity types in dependency order, used for the initial remote pull.
+  static const List<String> syncEntityOrder = [
+    'user',
+    'ngo',
+    'ngo_request',
+    'schedule',
+    'donation',
+    'auto_rule',
+    'match',
+    'notification',
+    'audit_log',
+    'cooldown',
+  ];
+
+  static DateTime? _rowTimestamp(String table, Map<String, Object?> row) {
+    final stamp = table == 'audit_logs'
+        ? row['created_at']
+        : row['updated_at'] ?? row['created_at'];
+    return stamp is DateTime ? stamp : parseDate(stamp);
+  }
+
+  /// Applies one Firestore document into SQLite using last-write-wins.
+  ///
+  /// Returns `true` when local rows changed. Unknown entities are ignored so a
+  /// newer client can add collections without breaking older installs.
+  Future<bool> applyRemoteRow({
+    required String entityType,
+    required String entityId,
+    required Map<String, Object?> data,
+    DateTime? updatedAt,
+    bool deleted = false,
+  }) async {
+    final table = entityTables[entityType];
+    if (table == null) return false;
+
+    final values = Map<String, Object?>.from(data)
+      ..remove('entity_id')
+      ..remove('entity_type')
+      ..remove('server_updated_at')
+      ..remove('deleted_at');
+    final remoteAt =
+        updatedAt ??
+        _rowTimestamp(table, values) ??
+        DateTime.fromMillisecondsSinceEpoch(0);
+
+    if (deleted) {
+      await recordTombstone(
+        entityType: entityType,
+        entityId: entityId,
+        deletedAt: remoteAt,
+      );
+      final local = await _findRow(table, entityId, values);
+      final localAt = local == null ? null : _rowTimestamp(table, local);
+      if (localAt != null && localAt.isAfter(remoteAt)) return false;
+      if (local == null) return false;
+      await _deleteRow(table, entityId, values);
+      notifyChanged();
+      return true;
+    }
+
+    if (table == 'ngo_category_cooldowns') {
+      values['ngo_id'] ??= entityId.split('::').first;
+      values['category'] ??= entityId.split('::').last;
+    } else {
+      values['id'] = entityId;
+    }
+
+    final existing = await _findRow(table, entityId, values);
+    final localAt = existing == null ? null : _rowTimestamp(table, existing);
+    if (localAt != null && localAt.isAfter(remoteAt)) return false;
+    if (localAt != null && localAt.isAtSameMomentAs(remoteAt)) return false;
+
+    final merged = <String, Object?>{...?existing, ...values};
+    if (table == 'users') {
+      merged['password_hash'] ??= '';
+      merged['password_salt'] ??= '';
+      merged['password_iterations'] ??= 12000;
+      merged['failed_attempts'] ??= 0;
+    }
+    if (table == 'ngo_category_cooldowns') {
+      await db.insert(
+        table,
+        merged,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } else {
+      await db.insert(
+        table,
+        merged,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    notifyChanged();
+    return true;
+  }
+
+  Future<Map<String, Object?>?> _findRow(
+    String table,
+    String entityId,
+    Map<String, Object?> values,
+  ) async {
+    final List<Map<String, Object?>> rows;
+    if (table == 'ngo_category_cooldowns') {
+      final ngoId = values['ngo_id'] ?? entityId.split('::').first;
+      final category = values['category'] ?? entityId.split('::').last;
+      rows = await db.query(
+        table,
+        where: 'ngo_id = ? AND category = ?',
+        whereArgs: [ngoId, category],
+        limit: 1,
+      );
+    } else {
+      rows = await db.query(
+        table,
+        where: 'id = ?',
+        whereArgs: [entityId],
+        limit: 1,
+      );
+    }
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  Future<void> _deleteRow(
+    String table,
+    String entityId,
+    Map<String, Object?> values,
+  ) async {
+    if (table == 'ngo_category_cooldowns') {
+      final ngoId = values['ngo_id'] ?? entityId.split('::').first;
+      final category = values['category'] ?? entityId.split('::').last;
+      await db.delete(
+        table,
+        where: 'ngo_id = ? AND category = ?',
+        whereArgs: [ngoId, category],
+      );
+    } else {
+      await db.delete(table, where: 'id = ?', whereArgs: [entityId]);
+    }
+  }
+
   /// Adds an in-app notification for [userId].
   ///
   /// Callers are responsible for calling [notifyChanged] once their write is
@@ -217,7 +656,9 @@ class AppDatabase {
     String? entityId,
     DatabaseExecutor? executor,
   }) async {
-    await (executor ?? db).insert('notifications', {
+    final target = executor ?? db;
+    final now = serializeDate(DateTime.now());
+    final row = <String, Object?>{
       'id': newId(),
       'user_id': userId,
       'title': title,
@@ -226,8 +667,17 @@ class AppDatabase {
       'entity_type': entityType,
       'entity_id': entityId,
       'read_at': null,
-      'created_at': serializeDate(DateTime.now()),
-    });
+      'created_at': now,
+      'updated_at': now,
+    };
+    await target.insert('notifications', row);
+    await enqueueSync(
+      entityType: 'notification',
+      entityId: row['id']! as String,
+      operation: 'upsert',
+      payload: row,
+      executor: target,
+    );
   }
 
   /// Active user ids attached to an NGO, used to fan out notifications.
@@ -278,6 +728,7 @@ class AppDatabase {
       lat REAL,
       lng REAL,
       status TEXT NOT NULL DEFAULT 'active',
+      firebase_uid TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (ngo_id) REFERENCES ngos (id) ON DELETE SET NULL
@@ -415,6 +866,7 @@ class AppDatabase {
       reasons TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'suggested',
       created_at TEXT NOT NULL,
+      updated_at TEXT,
       UNIQUE (donation_id, ngo_request_id),
       FOREIGN KEY (donation_id) REFERENCES donations (id) ON DELETE CASCADE,
       FOREIGN KEY (ngo_request_id) REFERENCES ngo_requests (id) ON DELETE CASCADE,
@@ -456,7 +908,27 @@ class AppDatabase {
       entity_id TEXT,
       read_at TEXT,
       created_at TEXT NOT NULL,
+      updated_at TEXT,
       FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )
+    ''',
+    '''
+    CREATE TABLE ngo_category_cooldowns (
+      ngo_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      request_id TEXT,
+      reason TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      PRIMARY KEY (ngo_id, category)
+    )
+    ''',
+    '''
+    CREATE TABLE sync_tombstones (
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      deleted_at TEXT NOT NULL,
+      PRIMARY KEY (entity_type, entity_id)
     )
     ''',
     'CREATE INDEX idx_users_role ON users (role)',
@@ -477,5 +949,11 @@ class AppDatabase {
     'CREATE UNIQUE INDEX idx_donations_schedule_run '
         'ON donations (schedule_id, scheduled_for) '
         'WHERE schedule_id IS NOT NULL',
+    'CREATE UNIQUE INDEX idx_users_firebase_uid '
+        'ON users (firebase_uid) WHERE firebase_uid IS NOT NULL',
+    'CREATE INDEX idx_cooldowns_expiry '
+        'ON ngo_category_cooldowns (expires_at)',
+    'CREATE INDEX idx_tombstones_deleted '
+        'ON sync_tombstones (deleted_at)',
   ];
 }

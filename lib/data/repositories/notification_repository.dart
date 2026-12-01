@@ -39,29 +39,63 @@ class NotificationRepository {
   Future<void> markRead(String notificationId) async {
     await _db.db.update(
       'notifications',
-      {'read_at': serializeDate(DateTime.now())},
+      {
+        'read_at': serializeDate(DateTime.now()),
+        'updated_at': serializeDate(DateTime.now()),
+      },
       where: 'id = ? AND read_at IS NULL',
       whereArgs: [notificationId],
+    );
+    await _db.enqueueRow(
+      entityType: 'notification',
+      table: 'notifications',
+      id: notificationId,
     );
     _db.notifyChanged();
   }
 
   Future<void> markAllRead(String userId) async {
-    await _db.db.update(
+    final rows = await _db.db.query(
       'notifications',
-      {'read_at': serializeDate(DateTime.now())},
+      columns: ['id'],
       where: 'user_id = ? AND read_at IS NULL',
       whereArgs: [userId],
     );
+    final now = serializeDate(DateTime.now());
+    await _db.db.update(
+      'notifications',
+      {'read_at': now, 'updated_at': now},
+      where: 'user_id = ? AND read_at IS NULL',
+      whereArgs: [userId],
+    );
+    for (final row in rows) {
+      await _db.enqueueRow(
+        entityType: 'notification',
+        table: 'notifications',
+        id: row['id']! as String,
+      );
+    }
     _db.notifyChanged();
   }
 
   Future<void> clearForUser(String userId) async {
+    final rows = await _db.db.query(
+      'notifications',
+      columns: ['id'],
+      where: 'user_id = ?',
+      whereArgs: [userId],
+    );
     await _db.db.delete(
       'notifications',
       where: 'user_id = ?',
       whereArgs: [userId],
     );
+    for (final row in rows) {
+      await _db.enqueueDelete(
+        entityType: 'notification',
+        entityId: row['id']! as String,
+      );
+    }
     _db.notifyChanged();
   }
 }

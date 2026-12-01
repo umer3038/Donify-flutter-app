@@ -8,6 +8,7 @@ class AppUser {
     required this.email,
     required this.role,
     required this.status,
+    this.firebaseUid,
     this.ngoId,
     this.phone,
     this.address,
@@ -22,6 +23,7 @@ class AppUser {
   final String email;
   final UserRole role;
   final AccountStatus status;
+  final String? firebaseUid;
   final String? ngoId;
   final String? phone;
   final String? address;
@@ -40,6 +42,7 @@ class AppUser {
     email: map['email']! as String,
     role: UserRole.parse(map['role'] as String?),
     status: AccountStatus.parse(map['status'] as String?),
+    firebaseUid: map['firebase_uid'] as String?,
     ngoId: map['ngo_id'] as String?,
     phone: map['phone'] as String?,
     address: map['address'] as String?,
@@ -55,6 +58,28 @@ class AppUser {
     'email': email,
     'role': role.name,
     'status': status.name,
+    'firebase_uid': firebaseUid,
+    'ngo_id': ngoId,
+    'phone': phone,
+    'address': address,
+    'lat': lat,
+    'lng': lng,
+    'created_at': serializeDate(createdAt),
+    'updated_at': serializeDate(updatedAt),
+  };
+
+  /// Profile fields safe to replicate to Firestore.
+  ///
+  /// Password hashes, salts, recovery answers and lockout counters deliberately
+  /// never leave the device. Firebase Auth is the shared credential store; the
+  /// SQLite row is the offline mirror.
+  Map<String, Object?> toSyncMap() => {
+    'id': id,
+    'name': name,
+    'email': email,
+    'role': role.name,
+    'status': status.name,
+    'firebase_uid': firebaseUid,
     'ngo_id': ngoId,
     'phone': phone,
     'address': address,

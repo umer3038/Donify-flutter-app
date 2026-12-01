@@ -227,11 +227,10 @@ class ScheduleRepository {
       where: 'id = ?',
       whereArgs: [scheduleId],
     );
-    await _db.enqueueSync(
+    await _db.enqueueRow(
       entityType: 'schedule',
-      entityId: scheduleId,
-      operation: 'upsert',
-      payload: {'id': scheduleId, 'status': status.name},
+      table: 'schedules',
+      id: scheduleId,
     );
     await _db.recordAudit(
       actorId: actorId ?? schedule.donorId,
@@ -263,6 +262,11 @@ class ScheduleRepository {
       where: 'id = ?',
       whereArgs: [schedule.id],
     );
+    await _db.enqueueRow(
+      entityType: 'schedule',
+      table: 'schedules',
+      id: schedule.id,
+    );
     _db.notifyChanged();
   }
 
@@ -271,6 +275,10 @@ class ScheduleRepository {
       'schedules',
       where: 'id = ?',
       whereArgs: [scheduleId],
+    );
+    await _db.enqueueDelete(
+      entityType: 'schedule',
+      entityId: scheduleId,
     );
     await _db.recordAudit(
       actorId: actorId,
@@ -402,6 +410,11 @@ class ScheduleRepository {
       where: 'id = ?',
       whereArgs: [ruleId],
     );
+    await _db.enqueueRow(
+      entityType: 'auto_rule',
+      table: 'auto_rules',
+      id: ruleId,
+    );
     _db.notifyChanged();
     await _db.recordAudit(
       actorId: actorId,
@@ -416,6 +429,10 @@ class ScheduleRepository {
       'auto_rules',
       where: 'id = ?',
       whereArgs: [ruleId],
+    );
+    await _db.enqueueDelete(
+      entityType: 'auto_rule',
+      entityId: ruleId,
     );
     await _db.recordAudit(
       actorId: actorId,
@@ -438,6 +455,11 @@ class ScheduleRepository {
       },
       where: 'id = ?',
       whereArgs: [rule.id],
+    );
+    await _db.enqueueRow(
+      entityType: 'auto_rule',
+      table: 'auto_rules',
+      id: rule.id,
     );
     _db.notifyChanged();
   }

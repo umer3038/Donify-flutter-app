@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "298173940257",
+    "project_id": "donify-c35ab",
+    "storage_bucket": "donify-c35ab.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:298173940257:android:25eec401c032eedf08d960",
+        "android_client_info": {
+          "package_name": "org.donify.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyANnhpi68MRO0hEFFeRv0TQPcTYl6y6Nu0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

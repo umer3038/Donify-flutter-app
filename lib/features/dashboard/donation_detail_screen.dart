@@ -270,6 +270,8 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
               widget.user.ngoId == donation.assignedNgoId;
           final isAdmin = widget.user.isAdmin;
           final activeHandoff =
+              (donation.status == DonationStatus.awaitingPickup ||
+                  donation.status == DonationStatus.inTransit) &&
               donation.handoffExpiresAt != null &&
               !donation.status.isFinished;
           final ngoAsync = donation.assignedNgoId == null

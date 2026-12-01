@@ -1,0 +1,7 @@
+# Copy this file to `key.properties` before building a signed release.
+# Paths are resolved from `android/app/`, so `../keystore/...` points at
+# `android/keystore/...`.
+storePassword=change-me
+keyPassword=change-me
+keyAlias=upload
+storeFile=../keystore/upload-keystore.jks

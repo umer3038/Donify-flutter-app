@@ -61,12 +61,7 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
                   onSelected: (_) => setState(() => _filter = null),
                 ),
               ),
-              for (final status in [
-                DonationStatus.queued,
-                DonationStatus.awaitingPickup,
-                DonationStatus.completed,
-                DonationStatus.cancelled,
-              ])
+              for (final status in DonationStatus.values)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(

@@ -6,6 +6,8 @@ import '../../core/app_exception.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
+import '../auth/change_password_dialog.dart';
+import '../notifications/notifications_screen.dart';
 import 'admin_donations_screen.dart';
 import 'admin_ngos_screen.dart';
 import 'admin_overview_screen.dart';
@@ -98,10 +100,15 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               ),
             ),
           ),
+          NotificationBell(user: widget.user),
           PopupMenuButton<String>(
             tooltip: 'Account',
-            onSelected: (value) {
-              if (value == 'logout') _logout();
+            onSelected: (value) async {
+              if (value == 'password') {
+                await showChangePasswordDialog(context, user: widget.user);
+              } else if (value == 'logout') {
+                await _logout();
+              }
             },
             itemBuilder: (context) => [
               PopupMenuItem(
@@ -112,6 +119,10 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 ),
               ),
               const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'password',
+                child: Text('Change password'),
+              ),
               const PopupMenuItem(
                 value: 'logout',
                 child: Text('Log out'),
