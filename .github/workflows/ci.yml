@@ -26,7 +26,17 @@ jobs:
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze --no-pub
+        run: |
+          set +e
+          flutter analyze --no-pub 2>&1 | tee analyze.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "### flutter analyze output"
+            echo '```'
+            cat analyze.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
       - name: Test
         run: flutter test --reporter expanded
