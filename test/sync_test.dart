@@ -90,6 +90,22 @@ class FakeRemote implements RemoteApi {
   }
 }
 
+/// Remote whose uploads hang until [release] is called, emulating a Firestore
+/// call stuck while a brand-new auth token propagates.
+class HangingRemote extends FakeRemote {
+  final Completer<void> _gate = Completer<void>();
+
+  void release() {
+    if (!_gate.isCompleted) _gate.complete();
+  }
+
+  @override
+  Future<void> push(SyncOperation operation) async {
+    await _gate.future;
+    return super.push(operation);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
@@ -156,6 +172,61 @@ void main() {
     expect(scheduleOp.payload['title'], 'Weekly pantry run');
     expect(scheduleOp.payload['pickup_address'], '12 Market Street');
     expect(scheduleOp.payload['donor_id'], 'user-sarah');
+  });
+
+  test('a stale local row never overwrites newer backend data', () async {
+    // Firestore already holds a newer copy of the seeded weekly schedule,
+    // edited on another device. The freshly seeded row must lose.
+    final newer = DateTime.now().add(const Duration(days: 1));
+    final seeded = await scheduleRow('sch-weekly');
+    remote.send(
+      RemoteChange(
+        entityType: 'schedule',
+        entityId: 'sch-weekly',
+        data: {
+          ...seeded,
+          'title': 'Edited elsewhere',
+          'updated_at': newer.toUtc().toIso8601String(),
+        },
+        updatedAt: newer,
+      ),
+    );
+
+    final report = await sync.flush();
+
+    expect(report.online, isTrue);
+    expect(
+      remote.pushed.any(
+        (operation) =>
+            operation.entityType == 'schedule' &&
+            operation.entityId == 'sch-weekly',
+      ),
+      isFalse,
+    );
+  });
+
+  test('a hung upload times out and the next pass still syncs', () async {
+    final hanging = HangingRemote();
+    final guarded = SyncService(
+      database: database,
+      remote: hanging,
+      remoteTimeout: const Duration(milliseconds: 120),
+    );
+    addTearDown(() async {
+      await guarded.stop();
+      await hanging.close();
+    });
+
+    final first = await guarded.flush();
+    expect(first.errors, isNotEmpty);
+    expect(first.remaining, greaterThan(0));
+
+    // The stuck write eventually lands; the guard must not be left holding the
+    // outbox forever.
+    hanging.release();
+    final second = await guarded.flush();
+    expect(second.pushed, greaterThan(0));
+    expect(second.remaining, 0);
   });
 
   test('real-time changes apply and older documents are ignored', () async {

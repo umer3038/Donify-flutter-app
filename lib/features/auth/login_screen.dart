@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/app_exception.dart';
 import '../../styles/app_styles.dart';
+import 'admin_setup_screen.dart';
 import 'auth_widgets.dart';
 import 'password_reset_screen.dart';
 import 'registration_screen.dart';
@@ -106,6 +107,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final hasAdministrator = ref.watch(administratorExistsProvider).value;
+
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -284,6 +287,46 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ],
                 ),
+                if (hasAdministrator == false) ...[
+                  const SizedBox(height: 20),
+                  Center(
+                    child: OutlinedButton.icon(
+                      onPressed: _loading
+                          ? null
+                          : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const AdminSetupScreen(),
+                              ),
+                            ),
+                      icon: const Icon(
+                        Icons.admin_panel_settings_outlined,
+                        size: 18,
+                      ),
+                      label: const Text('Set up administrator'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        side: const BorderSide(color: AppColors.formBorder),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Center(
+                    child: Text(
+                      'First run only · no default admin password',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textLight,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 Center(
                   child: Wrap(

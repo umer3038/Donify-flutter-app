@@ -12,18 +12,22 @@ database, so every screen works without a backend.
 | Donor | `donor@donify.org` | `pass123` |
 | NGO partner | `hope_ngo@donify.org` | `pass123` |
 
-Donor and NGO appear as one-tap shortcuts on the sign-in screen. The seeded
-**administrator account is deliberately not listed there** — sign in with the
-administrator email and password manually, then change the password from
-**Account → Change password** so the seeded credentials are no longer valid.
+Donor and NGO appear as one-tap shortcuts on the sign-in screen. **No
+administrator account is seeded and no admin password exists in source.** On a
+fresh install the sign-in screen shows **“Set up administrator”**: enter a name,
+email and password of your choosing (8+ characters). That account is the only
+one with admin access, it is created once, and later devices are refused if an
+administrator already exists in Firestore. If the email is online, a matching
+Firebase Auth account is created so the administrator can sign in on any device.
 
 Every seeded account uses the security question **“What city is Donify based
 in?”** with the answer **`accra`** (case-insensitive). Use the “Forgot
 password?” link on the sign-in screen to try the recovery flow.
 
-The seed also creates extra donors, a pending NGO application, a suspended
-helper and a second NGO so the admin flows have data to review. Seeding is
-idempotent and only runs on first launch.
+The seed also creates extra donors, a pending NGO application and a second NGO
+so the admin flows have data to review. Seeding is idempotent, only runs on
+first launch, and gives seeded rows a 2025 baseline `updated_at` so a fresh
+install can never overwrite newer data already in Firestore.
 
 ## What works
 
@@ -225,20 +229,42 @@ The project `donify-c35ab` is wired in and was exercised end to end:
 
 - First-run seed rows are queued and uploaded, so Firestore holds users, NGOs,
   requests, donations, schedules, rules, matches, notifications and audit
-  entries (7 users, 4 NGOs, 7 requests, 4 donations, 2 schedules, 2 rules).
+  entries (6 users, 4 NGOs, 7 requests, 4 donations, 2 schedules, 2 rules).
+  The legacy seeded administrator was removed from both `seed.dart` and the
+  live project, so admin credentials no longer exist in source or Firestore.
 - Download path verified by editing a request title in Firestore: the open app
   updated the donor feed within seconds through the snapshot listener.
 - Synced user documents contain profile fields only — no password hash, salt,
   recovery answer or lockout counter.
+
+## Deploy (web)
+
+`firebase.json` now serves the Flutter web build from Firebase Hosting with a
+single-page rewrite.
+
+```bash
+flutter build web --release
+firebase deploy --only hosting --project donify-c35ab
+firebase deploy --only firestore:rules --project donify-c35ab   # optional
+```
+
+The deployed site is **https://donify-c35ab.web.app**. Open it once and use
+**Set up administrator** to create the administrator with your own credentials.
+
+For Android release builds, copy `android/key.properties.example` to
+`android/key.properties`, point it at an upload keystore and build
+`flutter build appbundle --release`. Without that file Gradle falls back to the
+debug signing key.
 
 ## Known limitations
 
 - **Firestore rules are demo-grade.** Any signed-in user can write the shared
   collections. Production needs Cloud Functions or custom claims so only the
   right roles can verify NGOs, assign donations or reset accounts.
-- **The seeded administrator** (`admin@donify.org`) exists on every install and
-  its password is in `lib/data/db/seed.dart`. Change it after first sign-in, or
-  remove the seed before distributing the app.
+- **Administrator provisioning is first-run.** The setup button is client-side
+  and refuses to create a second admin only when Firestore is reachable; a
+  device that is offline while provisioning can still create a local admin.
+  For a public deployment, provision once from a trusted device.
 - **Notifications are in-app only.** There is no push/FCM delivery, so nothing
   arrives while the app is closed.
 - **Background work stops with the app.** Sync and the automation scheduler run

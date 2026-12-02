@@ -42,12 +42,15 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
     try {
       final report = await ref.read(syncServiceProvider).syncNow();
       if (!mounted) return;
+      final detail = report.errors.isEmpty
+          ? ''
+          : ' First error: ${report.errors.first}';
       showMessage(
         context,
         report.online
             ? 'Synced ${report.pushed} upload(s) and '
                   '${report.pulled} download(s), '
-                  '${report.remaining} pending.'
+                  '${report.remaining} pending.$detail'
             : 'Not syncing — ${report.remaining} change(s) queued locally.',
       );
     } catch (error) {

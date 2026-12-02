@@ -351,6 +351,203 @@ class AuthRepository {
     return created.isEmpty ? null : AppUser.fromMap(created.first);
   }
 
+  // ----------------------------------------------------------- Provisioning
+  /// Whether any administrator exists in this workspace's local mirror.
+  Future<bool> hasAdministrator() async {
+    final rows = await _db.db.query(
+      'users',
+      columns: ['id'],
+      where: 'role = ?',
+      whereArgs: [UserRole.admin.name],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Stream<bool> watchHasAdministrator() => _db.watch(hasAdministrator);
+
+  /// Creates the first platform administrator.
+  ///
+  /// Donify ships without a seeded administrator, so no credentials live in
+  /// source. This is a one-time first-run step: it refuses to run when an
+  /// administrator already exists, and when the backend is reachable it also
+  /// checks Firestore so another device cannot silently create a second admin.
+  Future<AppUser> claimAdministrator({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final normalized = email.trim().toLowerCase();
+    if (name.trim().isEmpty) {
+      throw const AppException('Please enter your name.');
+    }
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(normalized)) {
+      throw const AppException('Enter a valid email address.');
+    }
+    if (password.length < 8) {
+      throw const AppException(
+        'Use an administrator password with at least 8 characters.',
+      );
+    }
+    if (await hasAdministrator()) {
+      throw const AppException(
+        'An administrator already exists for this workspace. Sign in instead.',
+      );
+    }
+    final duplicate = await _db.db.query(
+      'users',
+      columns: ['id'],
+      where: 'email = ?',
+      whereArgs: [normalized],
+      limit: 1,
+    );
+    if (duplicate.isNotEmpty) {
+      throw const AppException(
+        'This email already belongs to another account. Use a different one.',
+      );
+    }
+
+    // Create the shared Firebase credential first so the local id can match
+    // the Firebase uid whenever the device is online.
+    String? firebaseUid;
+    final firebase = _firebase;
+    if (firebase?.isAvailable == true) {
+      final created = await firebase!.createAccount(
+        email: normalized,
+        password: password,
+      );
+      if (created.success) {
+        firebaseUid = created.uid;
+      } else if (created.errorCode == 'email-already-in-use') {
+        await firebase.signOut();
+        throw const AppException(
+          'An account with this email already exists. Sign in with it instead.',
+        );
+      }
+    }
+
+    // A second device must not be able to appoint itself administrator. The
+    // lookup is retried because a brand-new Firebase session can be rejected
+    // until its token propagates; if the backend is reachable but still answers
+    // with permission errors, provisioning stops instead of risking a duplicate
+    // administrator.
+    final remote = _remote;
+    if (firebaseUid != null && remote != null && remote.isConfigured) {
+      Map<String, Object?>? existing;
+      Object? lastError;
+      for (var attempt = 0; attempt < 4; attempt++) {
+        try {
+          existing = await remote
+              .fetchWhere(
+                entityType: 'user',
+                field: 'role',
+                value: UserRole.admin.name,
+              )
+              .timeout(const Duration(seconds: 8));
+          lastError = null;
+          break;
+        } on AppException {
+          rethrow;
+        } catch (error) {
+          lastError = error;
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+        }
+      }
+      if (existing != null) {
+        await firebase?.deleteCurrentAccount();
+        await firebase?.signOut();
+        throw const AppException(
+          'This workspace already has an administrator. Ask them to grant '
+          'you access instead of creating a new one.',
+        );
+      }
+      if (lastError != null) {
+        // The account exists but the backend could not confirm whether an
+        // administrator is already there. Keep the credential usable for a
+        // retry instead of silently creating a second administrator.
+        await firebase?.deleteCurrentAccount();
+        await firebase?.signOut();
+        throw const AppException(
+          'Could not confirm the administrator list with the server. Check '
+          'your connection and try again.',
+        );
+      }
+    }
+
+    final now = DateTime.now();
+    final nowIso = serializeDate(now);
+    final salt = generateSalt();
+    final hash = await hashPasswordInBackground(
+      password,
+      salt,
+      currentPasswordIterations,
+    );
+    final userId = firebaseUid ?? _db.newId();
+
+    await _db.db.transaction((txn) async {
+      await txn.insert('users', {
+        'id': userId,
+        'name': name.trim(),
+        'email': normalized,
+        'password_hash': hash,
+        'password_salt': salt,
+        'password_iterations': currentPasswordIterations,
+        'failed_attempts': 0,
+        'locked_until': null,
+        'recovery_question': null,
+        'recovery_answer_hash': null,
+        'recovery_answer_salt': null,
+        'role': UserRole.admin.name,
+        'ngo_id': null,
+        'phone': null,
+        'address': null,
+        'lat': null,
+        'lng': null,
+        'status': AccountStatus.active.name,
+        'firebase_uid': firebaseUid,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+      await _enqueueUserSync(userId, executor: txn);
+      await _db.recordAudit(
+        actorId: userId,
+        action: 'admin.provisioned',
+        entityType: 'user',
+        entityId: userId,
+        details: 'First administrator account created on this device.',
+        executor: txn,
+      );
+      final pending = await txn.query(
+        'ngos',
+        columns: ['id', 'name'],
+        where: 'verification_status = ?',
+        whereArgs: [VerificationStatus.pending.name],
+      );
+      for (final ngo in pending) {
+        await _db.addNotification(
+          userId: userId,
+          title: 'NGO application awaiting review',
+          body: '${ngo['name']} is waiting for verification.',
+          kind: NotificationKind.account,
+          entityType: 'ngo',
+          entityId: ngo['id']! as String,
+          executor: txn,
+        );
+      }
+    });
+
+    await _createSession(userId);
+    _db.notifyChanged();
+
+    final created = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    return AppUser.fromMap(created.first);
+  }
+
   Future<void> _enqueueUserSync(
     String userId, {
     DatabaseExecutor? executor,

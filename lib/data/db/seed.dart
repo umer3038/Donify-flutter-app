@@ -21,6 +21,11 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
 
   final now = DateTime.now();
   final nowIso = serializeDate(now);
+  // Seeded rows deliberately carry an old `updated_at`. A fresh install on a
+  // second device must not overwrite newer data that already lives in
+  // Firestore (for example an NGO an administrator has verified). Pulls and the
+  // pre-push check treat the remote value as the newer one.
+  final seededStamp = serializeDate(DateTime.utc(2025, 1, 1));
   final iterations = currentPasswordIterations;
   const recoveryQuestion = 'What city is Donify based in?';
 
@@ -39,7 +44,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'contact_email': 'hope_ngo@donify.org',
       'active': 1,
       'created_at': serializeDate(now.subtract(const Duration(days: 240))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
     await txn.insert('ngos', {
       'id': 'ngo-warm',
@@ -54,7 +59,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'contact_email': 'warm_ngo@donify.org',
       'active': 1,
       'created_at': serializeDate(now.subtract(const Duration(days: 200))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
     await txn.insert('ngos', {
       'id': 'ngo-green',
@@ -69,7 +74,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'contact_email': 'green_ngo@donify.org',
       'active': 1,
       'created_at': serializeDate(now.subtract(const Duration(days: 180))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
     await txn.insert('ngos', {
       'id': 'ngo-bright',
@@ -84,7 +89,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'contact_email': 'bright@donify.org',
       'active': 1,
       'created_at': serializeDate(now.subtract(const Duration(days: 12))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
 
     // --------------------------------------------------------------- Users
@@ -132,7 +137,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
         'lng': lng,
         'status': status.name,
         'created_at': nowIso,
-        'updated_at': nowIso,
+        'updated_at': seededStamp,
       });
     }
 
@@ -200,13 +205,6 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       lat: 5.6100,
       lng: -0.1800,
     );
-    await insertUser(
-      id: 'user-admin',
-      name: 'Platform Admin',
-      email: 'admin@donify.org',
-      password: 'admin123',
-      role: UserRole.admin,
-    );
 
     // ------------------------------------------------------------ Requests
     Future<void> insertRequest({
@@ -235,7 +233,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
         'needed_by': serializeDate(now.add(Duration(days: neededInDays))),
         'status': status.name,
         'created_at': serializeDate(now.subtract(Duration(days: neededInDays))),
-        'updated_at': nowIso,
+        'updated_at': seededStamp,
       });
     }
 
@@ -353,7 +351,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
         now.add(const Duration(hours: 1, minutes: 40)),
       ),
       'created_at': serializeDate(now.subtract(const Duration(hours: 2))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
     await txn.insert('donations', {
       'id': 'don-jackets',
@@ -373,7 +371,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'request_id': 'req-jackets',
       'handoff_expires_at': null,
       'created_at': serializeDate(now.subtract(const Duration(days: 32))),
-      'updated_at': serializeDate(now.subtract(const Duration(days: 30))),
+      'updated_at': seededStamp,
     });
     await txn.insert('donations', {
       'id': 'don-school',
@@ -393,7 +391,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'request_id': 'req-school',
       'handoff_expires_at': null,
       'created_at': serializeDate(now.subtract(const Duration(days: 49))),
-      'updated_at': serializeDate(now.subtract(const Duration(days: 47))),
+      'updated_at': seededStamp,
     });
     await txn.insert('donations', {
       'id': 'don-water-cancelled',
@@ -411,7 +409,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'source': DonationSource.manual.name,
       'handoff_expires_at': null,
       'created_at': serializeDate(now.subtract(const Duration(days: 12))),
-      'updated_at': serializeDate(now.subtract(const Duration(days: 11))),
+      'updated_at': seededStamp,
     });
 
     // ----------------------------------------------------------- Schedules
@@ -441,7 +439,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'auto_queue': 0,
       'preferred_ngo_id': 'ngo-hope',
       'created_at': serializeDate(now.subtract(const Duration(days: 21))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
     await txn.insert('schedules', {
       'id': 'sch-monthly',
@@ -467,7 +465,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'auto_queue': 1,
       'preferred_ngo_id': 'ngo-warm',
       'created_at': serializeDate(now.subtract(const Duration(days: 60))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
 
     // ---------------------------------------------------------- Auto rules
@@ -485,7 +483,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'month_count': 0,
       'auto_queue': 1,
       'created_at': serializeDate(now.subtract(const Duration(days: 8))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
     await txn.insert('auto_rules', {
       'id': 'rule-food',
@@ -501,7 +499,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       'month_count': 1,
       'auto_queue': 1,
       'created_at': serializeDate(now.subtract(const Duration(days: 20))),
-      'updated_at': nowIso,
+      'updated_at': seededStamp,
     });
 
     // ------------------------------------------------------------- Matches
@@ -575,21 +573,11 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
       entityId: 'don-food-active',
       createdAt: now.subtract(const Duration(minutes: 20)),
     );
-    await insertNotification(
-      id: 'notif-application-admin',
-      userId: 'user-admin',
-      title: 'NGO application awaiting review',
-      body: 'Bright Futures Trust submitted an application to join Donify.',
-      kind: NotificationKind.account,
-      entityType: 'ngo',
-      entityId: 'ngo-bright',
-      createdAt: now.subtract(const Duration(days: 12)),
-    );
 
     // --------------------------------------------------------------- Audit
     await txn.insert('audit_logs', {
       'id': newId(),
-      'actor_id': 'user-admin',
+      'actor_id': null,
       'action': 'ngo.verified',
       'entity_type': 'ngo',
       'entity_id': 'ngo-hope',
@@ -598,7 +586,7 @@ Future<bool> seedDemoData(Database db, String Function() newId) async {
     });
     await txn.insert('audit_logs', {
       'id': newId(),
-      'actor_id': 'user-admin',
+      'actor_id': null,
       'action': 'ngo.pending',
       'entity_type': 'ngo',
       'entity_id': 'ngo-bright',

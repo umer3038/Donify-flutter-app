@@ -42,12 +42,46 @@ void main() {
     );
     expect(ngo.role, UserRole.ngoAdmin);
     expect(ngo.ngoId, 'ngo-hope');
+  });
 
-    final admin = await auth.login(
+  test('the first administrator is provisioned once', () async {
+    expect(await auth.hasAdministrator(), isFalse);
+
+    final admin = await auth.claimAdministrator(
+      name: 'Platform Admin',
       email: 'admin@donify.org',
-      password: 'admin123',
+      password: 'AdminPass123',
     );
     expect(admin.role, UserRole.admin);
+    expect(admin.isAdmin, isTrue);
+    expect(await auth.hasAdministrator(), isTrue);
+    expect((await auth.currentUser())?.id, admin.id);
+
+    await expectLater(
+      auth.claimAdministrator(
+        name: 'Second Admin',
+        email: 'second@donify.org',
+        password: 'AnotherPass123',
+      ),
+      throwsA(
+        isA<AppException>().having(
+          (error) => error.message,
+          'message',
+          contains('already exists'),
+        ),
+      ),
+    );
+  });
+
+  test('administrator setup rejects a short password', () async {
+    await expectLater(
+      auth.claimAdministrator(
+        name: 'Platform Admin',
+        email: 'admin@donify.org',
+        password: 'short',
+      ),
+      throwsA(isA<AppException>()),
+    );
   });
 
   test('repeated failures lock the account for five minutes', () async {
@@ -152,9 +186,10 @@ void main() {
   });
 
   test('administrator reset returns a working temporary password', () async {
-    final admin = await auth.login(
+    final admin = await auth.claimAdministrator(
+      name: 'Platform Admin',
       email: 'admin@donify.org',
-      password: 'admin123',
+      password: 'AdminPass123',
     );
     final temporary = await auth.adminResetPassword(
       userId: 'user-sarah',
@@ -184,6 +219,11 @@ void main() {
   });
 
   test('registering an NGO creates a pending partner for review', () async {
+    final admin = await auth.claimAdministrator(
+      name: 'Platform Admin',
+      email: 'admin@donify.org',
+      password: 'AdminPass123',
+    );
     final ngoAdmin = await auth.register(
       name: 'Test Partner',
       email: 'partner@example.org',
@@ -206,7 +246,7 @@ void main() {
     expect(ngoRows.single['verification_status'], 'pending');
     expect(ngoRows.single['contact_email'], 'partner@example.org');
 
-    final adminItems = await notifications.listForUser('user-admin');
+    final adminItems = await notifications.listForUser(admin.id);
     expect(
       adminItems.any((item) => item.title == 'New NGO application'),
       isTrue,

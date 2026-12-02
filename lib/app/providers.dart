@@ -95,6 +95,12 @@ final currentUserProvider = StreamProvider<AppUser?>(
   (ref) => ref.watch(authRepositoryProvider).watchCurrentUser(),
 );
 
+/// False on a brand-new install, which unlocks the one-time administrator
+/// setup. Hides the setup entry point once an administrator exists.
+final administratorExistsProvider = StreamProvider<bool>(
+  (ref) => ref.watch(authRepositoryProvider).watchHasAdministrator(),
+);
+
 // --------------------------------------------------------------------- NGOs
 final ngosProvider = StreamProvider<List<Ngo>>(
   (ref) => ref.watch(ngoRepositoryProvider).watchNgos(),

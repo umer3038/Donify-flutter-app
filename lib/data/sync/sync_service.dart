@@ -26,13 +26,26 @@ class SyncReport {
 /// Offline-first policy: writes always succeed locally and are queued here.
 /// Failures keep the row, increment [attempts] and never block the UI.
 class SyncService {
-  SyncService({required this.database, required this.remote});
+  SyncService({
+    required this.database,
+    required this.remote,
+    this.remoteTimeout = const Duration(seconds: 20),
+  });
 
   final AppDatabase database;
   final RemoteApi remote;
 
+  /// Upper bound for a single backend call.
+  ///
+  /// A Firestore request made in the same instant a new Firebase session is
+  /// created can wait for the auth token to propagate, and a retry loop inside
+  /// the SDK can otherwise hang. Timing out keeps the outbox guard from
+  /// sticking and lets the next pass retry.
+  final Duration remoteTimeout;
+
   Timer? _flushTimer;
   Timer? _writeDebounce;
+  Timer? _retryTimer;
   StreamSubscription<RemoteChange>? _subscription;
   StreamSubscription<bool>? _readySubscription;
   StreamSubscription<void>? _changeSubscription;
@@ -110,6 +123,8 @@ class SyncService {
     _changeSubscription = null;
     _writeDebounce?.cancel();
     _writeDebounce = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     _flushTimer?.cancel();
@@ -137,7 +152,9 @@ class SyncService {
     var applied = 0;
     for (final entityType in AppDatabase.syncEntityOrder) {
       try {
-        final rows = await remote.pull(entityType: entityType);
+        final rows = await remote
+            .pull(entityType: entityType)
+            .timeout(remoteTimeout);
         for (final row in rows) {
           final id = '${row['entity_id'] ?? row['id'] ?? ''}';
           if (id.isEmpty) continue;
@@ -158,6 +175,47 @@ class SyncService {
     }
     return applied;
   }
+
+  DateTime? _timestampOf(Map<String, Object?> row, {DateTime? fallback}) {
+    final raw = row['updated_at'] ?? row['created_at'];
+    return DateTime.tryParse('${raw ?? ''}') ?? fallback;
+  }
+
+  /// True when the backend already holds a newer version of this row.
+  ///
+  /// Firestore writes replace the whole document, so without this check a
+  /// freshly seeded database (or a stale offline device) would overwrite newer
+  /// live data — for example an NGO verification performed by an administrator.
+  Future<bool> _remoteSupersedes(SyncOperation operation) async {
+    if (operation.isDelete) return false;
+    try {
+      final remoteRow = await remote
+          .fetch(
+            entityType: operation.entityType,
+            entityId: operation.entityId,
+          )
+          .timeout(remoteTimeout);
+      if (remoteRow == null) return false;
+      final remoteStamp = _timestampOf(remoteRow);
+      if (remoteStamp == null) return false;
+      final localStamp = _timestampOf(
+        operation.payload,
+        fallback: operation.createdAt,
+      );
+      if (localStamp == null) return false;
+      return !localStamp.toUtc().isAfter(remoteStamp.toUtc());
+    } catch (_) {
+      // A failed lookup must not block the write; the outbox retries failures.
+      return false;
+    }
+  }
+
+  Future<void> _markSynced(String outboxId) => database.db.update(
+    'sync_outbox',
+    {'synced_at': serializeDate(DateTime.now()), 'last_error': null},
+    where: 'id = ?',
+    whereArgs: [outboxId],
+  );
 
   Future<SyncReport> flush({int limit = 200}) async {
     if (!remote.isConfigured) {
@@ -198,20 +256,24 @@ class SyncService {
         orderBy: 'created_at ASC',
         limit: limit,
       );
+      // ignore: avoid_print
+      print('[sync] flush start rows=${rows.length}');
 
       var pushed = 0;
+      var changed = false;
       final errors = <String>[];
       for (final row in rows) {
         final operation = SyncOperation.fromRow(row);
         try {
-          await remote.push(operation);
-          await database.db.update(
-            'sync_outbox',
-            {'synced_at': serializeDate(DateTime.now()), 'last_error': null},
-            where: 'id = ?',
-            whereArgs: [operation.id],
-          );
+          if (await _remoteSupersedes(operation)) {
+            await _markSynced(operation.id);
+            changed = true;
+            continue;
+          }
+          await remote.push(operation).timeout(remoteTimeout);
+          await _markSynced(operation.id);
           pushed++;
+          changed = true;
         } catch (error) {
           final attempts = (row['attempts'] as int? ?? 0) + 1;
           await database.db.update(
@@ -225,9 +287,13 @@ class SyncService {
         }
       }
 
-      // Only signal when the pending count actually changed; notifying on a
-      // no-op would re-trigger the write subscription in a loop.
-      if (pushed > 0) database.notifyChanged();
+      // Only signal when the outbox actually changed; notifying on a no-op
+      // would re-trigger the write subscription in a loop.
+      if (changed) database.notifyChanged();
+      // A freshly created Firebase session can reject the very first writes
+      // until its token propagates. Retry quickly instead of waiting for the
+      // 30-second safety net.
+      if (errors.isNotEmpty) _scheduleRetry();
       return SyncReport(
         online: true,
         pushed: pushed,
@@ -241,6 +307,14 @@ class SyncService {
         unawaited(flush());
       }
     }
+  }
+
+  void _scheduleRetry() {
+    if (!_started) return;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(const Duration(seconds: 4), () {
+      if (_started && remote.isReady) unawaited(flush());
+    });
   }
 
   /// Manual "sync now" used by the admin panel.

@@ -89,6 +89,20 @@ class FirebaseAuthService {
     await _auth?.signOut();
   }
 
+  /// Removes the account created moments ago when provisioning is rejected
+  /// before the administrator is written locally, so no orphan credential is
+  /// left behind in Firebase Auth.
+  Future<void> deleteCurrentAccount() async {
+    final user = _auth?.currentUser;
+    if (user == null) return;
+    try {
+      await user.delete();
+    } catch (_) {
+      // A stale credential can be removed by an administrator later; failing
+      // to delete must not mask the provisioning error.
+    }
+  }
+
   Future<bool> updatePassword(String newPassword) async {
     final user = _auth?.currentUser;
     if (user == null) return false;

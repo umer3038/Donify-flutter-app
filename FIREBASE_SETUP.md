@@ -67,7 +67,20 @@ The baseline rules allow signed-in users to read the shared workspace. For a
 public launch, move privileged writes (donation assignment, NGO verification)
 behind Cloud Functions or custom claims.
 
-## 4. Build and run
+## 4. Deploy the web app
+
+`firebase.json` serves the Flutter web build from Firebase Hosting with a
+single-page rewrite:
+
+```bash
+flutter build web --release
+firebase deploy --only hosting --project donify-c35ab
+```
+
+Live URL: **https://donify-c35ab.web.app**. Open it once and create the
+administrator from the sign-in screen.
+
+## 5. Build and run
 
 ```bash
 flutter pub get
@@ -88,12 +101,15 @@ v3 (Firebase UID, cooldowns, tombstones) without losing local data.
   about a second of any local write, every 30 seconds as a safety net, and on
   the admin **Sync now** button.
 - **First run:** the demo seed is queued as well, so a new install uploads the
-  full starter workspace instead of leaving it device-local.
+  full starter workspace instead of leaving it device-local. Seeded rows carry a
+  2025 baseline `updated_at`; before uploading, the client fetches the remote
+  document and skips the write when Firestore already holds a newer version, so
+  a second device can never reset live data.
 - **Reads:** Firestore snapshot listeners apply each document into SQLite.
   A launch/resume pull runs in dependency order (users → NGOs → requests →
   donations …) so foreign keys exist before child rows.
 - **Conflicts:** every document carries `updated_at`. The newest timestamp
-  wins; local edits newer than the remote document are kept and uploaded.
+  wins, both on pull and before a push.
 - **Deletes:** queued as tombstones (`deleted_at`) so an offline device cannot
   resurrect deleted schedules, rules or notifications.
 - **Sessions and credentials never sync.** Password hashes, salts, recovery
@@ -110,9 +126,13 @@ v3 (Firebase UID, cooldowns, tombstones) without losing local data.
   their next online sign-in.
 - On a new device, the first sign-in for an account created elsewhere uses
   Firebase Auth and downloads the profile before opening the dashboard.
-- Demo accounts (`donor@donify.org`, `hope_ngo@donify.org`,
-  `admin@donify.org`) remain local seed accounts. Their first online sign-in
-  links them to Firebase if the email is available.
+- Demo accounts (`donor@donify.org`, `hope_ngo@donify.org`) remain local seed
+  accounts. Their first online sign-in links them to Firebase if the email is
+  available.
+- **No administrator is seeded.** A fresh install shows **Set up
+  administrator** on the sign-in screen. The chosen email/password becomes the
+  only admin account; when online it is created in Firebase Auth and Firestore.
+  After that, other devices are told that an administrator already exists.
 - Self-service password changes update Firebase when a session is present.
   Administrator resets apply locally and also trigger a Firebase password
   reset email when Firebase is configured.

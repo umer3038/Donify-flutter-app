@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:donify/app/app.dart';
 import 'package:donify/app/providers.dart';
 import 'package:donify/data/db/app_database.dart';
+import 'package:donify/data/repositories/auth_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -81,6 +82,12 @@ void main() {
     expect(find.text('Admin'), findsNothing);
     expect(find.text('Donor'), findsOneWidget);
     expect(find.text('NGO'), findsOneWidget);
+    // No administrator is seeded, so first-run setup is offered.
+    await settle(
+      tester,
+      () => find.text('Set up administrator').evaluate().isNotEmpty,
+    );
+    expect(find.text('Set up administrator'), findsOneWidget);
     await login(tester, 'donor@donify.org', 'pass123');
     await settle(
       tester,
@@ -114,9 +121,20 @@ void main() {
     tester,
   ) async {
     final database = await openDatabase(tester);
-    await pumpApp(tester, database);
+    // No administrator is seeded; provision one the same way first-run setup
+    // does, then sign in with those credentials through the UI.
+    final auth = AuthRepository(database);
+    await tester.runAsync(
+      () => auth.claimAdministrator(
+        name: 'Platform Admin',
+        email: 'admin@donify.org',
+        password: 'AdminPass123',
+      ),
+    );
+    await tester.runAsync(auth.logout);
 
-    await login(tester, 'admin@donify.org', 'admin123');
+    await pumpApp(tester, database);
+    await login(tester, 'admin@donify.org', 'AdminPass123');
     await settle(
       tester,
       () => find.text('Donify Admin').evaluate().isNotEmpty,
