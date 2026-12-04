@@ -178,6 +178,7 @@ queued before sign-in simply stay in `sync_outbox`.
 | Sign-in works offline, not online | The Firebase account may use a different password; change it while online or use password recovery. |
 | Sync count does not drop | Inspect `sync_outbox.last_error` in the admin panel; usually rules or network. |
 | Admin setup cannot claim the workspace | Use the owner email in `firestore.rules` (`isSetupOwner()`), or change it and redeploy. If a failed attempt left an orphaned `donify_meta/bootstrap`, delete that document in the Firebase console (clients cannot delete it) and retry. |
+| Setup says the owner email already exists | Delete the unverified account under **Authentication → Users** in the Firebase console, then submit the form again. An unverified account cannot claim the workspace. |
 | Web sign-in fails with `auth/unauthorized-domain` | Add the host (for example `localhost`) under Firebase **Authentication → Settings → Authorized domains**. |
 | Windows build fails with symlink error | Enable Windows **Developer Mode** so Flutter can create plugin links. |
 
