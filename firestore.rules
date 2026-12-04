@@ -96,10 +96,23 @@ service cloud.firestore {
             (
               userId == request.auth.uid
               || resource.data.firebase_uid == request.auth.uid
+              || (
+                resource.data.firebase_uid == null
+                && resource.data.email == request.auth.token.email
+                && request.auth.token.email_verified == true
+              )
             )
             && request.resource.data.role == resource.data.role
             && request.resource.data.status == resource.data.status
-            && request.resource.data.firebase_uid == resource.data.firebase_uid
+            && request.resource.data.ngo_id == resource.data.ngo_id
+            && request.resource.data.email == resource.data.email
+            && (
+              request.resource.data.firebase_uid == resource.data.firebase_uid
+              || (
+                resource.data.firebase_uid == null
+                && request.resource.data.firebase_uid == request.auth.uid
+              )
+            )
           )
         );
       allow delete: if false;

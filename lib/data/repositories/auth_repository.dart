@@ -211,7 +211,9 @@ class AuthRepository {
     }
 
     // Link legacy local accounts to Firebase the first time they sign in
-    // online. Failures are ignored so offline sign-in keeps working.
+    // online. Failures are ignored so offline sign-in keeps working. The uid
+    // is only written once the address is verified, because the server uses
+    // that verified email to authorise taking over a pre-Firebase profile.
     if (_firebase?.isAvailable == true) {
       if (firebaseUid == null) {
         final linked = await _firebase!.linkAccount(
@@ -219,7 +221,12 @@ class AuthRepository {
           password: password,
         );
         if (linked.success) {
-          upgrades['firebase_uid'] = linked.uid;
+          final verified = await _firebase.isEmailVerified();
+          if (verified) {
+            upgrades['firebase_uid'] = linked.uid;
+          } else {
+            await _firebase.sendEmailVerification();
+          }
         }
       } else {
         await _firebase!.signIn(email: normalized, password: password);
