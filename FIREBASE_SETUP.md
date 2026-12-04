@@ -131,13 +131,14 @@ v3 (Firebase UID, cooldowns, tombstones) without losing local data.
   SQLite row mirrors the profile (name, role, NGO link, status).
 - Local PBKDF2 sign-in remains the offline fallback. If the local password is
   stale, the app attempts Firebase Auth and refreshes the local hash on success.
-- Accounts created before Firebase was enabled are linked automatically on
-  their next online sign-in.
+- Accounts created before Firebase was enabled are linked on their next online
+  sign-in. The app sends a verification email, and the Firebase uid is written
+  to the shared profile only after the address is verified, so a pre-Firebase
+  profile cannot be claimed by someone who only knows its email.
 - On a new device, the first sign-in for an account created elsewhere uses
   Firebase Auth and downloads the profile before opening the dashboard.
-- Demo accounts (`donor@donify.org`, `hope_ngo@donify.org`) remain local seed
-  accounts. Their first online sign-in links them to Firebase if the email is
-  available.
+- Demo accounts (`donor@donify.org`, `hope_ngo@donify.org`) remain seed
+  accounts for evaluation. Remove or change them before using real data.
 - **No administrator is seeded.** A fresh install shows **Set up
   administrator** on the sign-in screen. Use the owner email configured in
   `firestore.rules`; when online, the chosen email/password becomes a Firebase
