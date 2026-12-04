@@ -15,10 +15,17 @@ database, so every screen works without a backend.
 Donor and NGO appear as one-tap shortcuts on the sign-in screen. **No
 administrator account is seeded and no admin password exists in source.** On a
 fresh install the sign-in screen shows **“Set up administrator”**: enter a name,
-email and password of your choosing (8+ characters). That account is the only
-one with admin access, it is created once, and later devices are refused if an
-administrator already exists in Firestore. If the email is online, a matching
-Firebase Auth account is created so the administrator can sign in on any device.
+email and password (8+ characters). That account is the only one with admin
+access, it is created once, and later devices are refused if an administrator
+already exists in Firestore. When online, a matching Firebase Auth account is
+created so the administrator can sign in on any device.
+
+The first-run claim is gated by the owner email in `firestore.rules`
+(`isSetupOwner()`, currently `umershakeel.cs@gmail.com`) and requires a verified
+email. Use that address on the setup screen, or change the rule and redeploy
+before setting up a different owner. The first attempt sends a Firebase
+verification email; click the link and submit the form again to finish. This
+stops a brand-new or unverified Firebase account from claiming the workspace.
 
 Every seeded account uses the security question **“What city is Donify based
 in?”** with the answer **`accra`** (case-insensitive). Use the “Forgot
@@ -117,6 +124,14 @@ talks to the database directly.
 
 ### Security
 
+- Firestore rules treat `role` and `status` as privileged profile fields. A
+  signed-in user can edit their own name/contact details but cannot promote
+  themselves or reactivate a suspended account. Only the bootstrap
+  administrator (or an administrator they promote) can change roles, verify or
+  suspend NGOs, or delete NGO rows.
+- The first administrator claims `donify_meta/bootstrap` exactly once. The
+  document is create-only and restricted to the configured owner email, so a
+  new account cannot win the first-run race.
 - Passwords and recovery answers are hashed with PBKDF2-HMAC-SHA256, a random
   16-byte salt and a per-user iteration count. Debug/testing uses 12,000
   iterations; release builds use 150,000. Existing hashes are transparently
@@ -258,13 +273,24 @@ debug signing key.
 
 ## Known limitations
 
-- **Firestore rules are demo-grade.** Any signed-in user can write the shared
-  collections. Production needs Cloud Functions or custom claims so only the
-  right roles can verify NGOs, assign donations or reset accounts.
+- **Operational collections are still client-authoritative.** Role and status
+  changes, NGO verification and NGO deletion are enforced by rules, but any
+  signed-in partner can still write donations, schedules, requests, matches,
+  notifications and audit entries. A production launch should move those writes
+  behind Cloud Functions or a trusted server.
+- **Notifications and audit entries are advisory.** They are scoped by local
+  ids rather than Firebase uids, so a signed-in partner could forge one. Do not
+  use the audit log as a legal or billing record.
+- **No App Check.** Firebase App Check is not enabled, so a leaked API key can
+  be used outside the app. Add App Check before a public launch.
 - **Administrator provisioning is first-run.** The setup button is client-side
   and refuses to create a second admin only when Firestore is reachable; a
-  device that is offline while provisioning can still create a local admin.
-  For a public deployment, provision once from a trusted device.
+  device that is offline while provisioning can still create a local admin that
+  will not sync. For a public deployment, provision once from a trusted device
+  while online.
+- **Legacy demo accounts use public passwords.** `donor@donify.org` and
+  `hope_ngo@donify.org` (password `pass123`) are seeded for evaluation. Remove
+  or change them before exposing real data.
 - **Notifications are in-app only.** There is no push/FCM delivery, so nothing
   arrives while the app is closed.
 - **Background work stops with the app.** Sync and the automation scheduler run

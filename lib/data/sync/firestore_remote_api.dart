@@ -199,5 +199,48 @@ class FirestoreRemoteApi implements RemoteApi {
   }
 
   @override
+  Future<bool> claimAdministratorBootstrap() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return false;
+
+    final doc = _firestore.collection('donify_meta').doc('bootstrap');
+    // A Firestore call made immediately after `createUserWithEmailAndPassword`
+    // can be rejected until the new auth token propagates, so retry briefly.
+    for (var attempt = 0; attempt < 5; attempt++) {
+      try {
+        final existing = await doc.get();
+        if (existing.exists) {
+          return existing.data()?['admin_uid'] == user.uid;
+        }
+        // `create` is only permitted while the document does not exist, so two
+        // devices racing for the first administrator cannot both win.
+        await doc.set({
+          'admin_uid': user.uid,
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        });
+        return true;
+      } on FirebaseException catch (error) {
+        if (error.code != 'permission-denied' &&
+            error.code != 'unavailable' &&
+            error.code != 'deadline-exceeded') {
+          return false;
+        }
+      } catch (_) {
+        return false;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+    }
+
+    // The write may have succeeded even if the response was lost. Re-read once
+    // so a legitimate owner can retry without being locked out.
+    try {
+      final after = await doc.get();
+      return after.data()?['admin_uid'] == user.uid;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<void> close() async {}
 }

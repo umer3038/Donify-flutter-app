@@ -85,6 +85,9 @@ class FakeRemote implements RemoteApi {
   Stream<RemoteChange> watchChanges() => _changes.stream;
 
   @override
+  Future<bool> claimAdministratorBootstrap() async => true;
+
+  @override
   Future<void> close() async {
     await _changes.close();
   }

@@ -40,6 +40,14 @@ abstract class RemoteApi {
     required Object? value,
   });
 
+  /// Claims the one-time administrator bootstrap document.
+  ///
+  /// Firestore rules only let an administrator change privileged fields when
+  /// this document names their Firebase uid. Returns `true` when this session
+  /// owns the bootstrap (created now, or already owned) and `false` when the
+  /// backend is unavailable or another account claimed it first.
+  Future<bool> claimAdministratorBootstrap() async => false;
+
   Future<void> close();
 }
 
@@ -143,6 +151,9 @@ class NoopRemoteApi implements RemoteApi {
     required String field,
     required Object? value,
   }) async => null;
+
+  @override
+  Future<bool> claimAdministratorBootstrap() async => false;
 
   @override
   Future<void> close() async {}

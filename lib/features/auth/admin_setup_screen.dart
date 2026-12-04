@@ -175,6 +175,17 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
                   icon: Icons.mail_outline,
                 ),
               ),
+              const SizedBox(height: 6),
+              const Text(
+                'Use the workspace owner email configured in firestore.rules. '
+                'You will verify the address by email before the account can '
+                'claim the first administrator.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textLight,
+                  height: 1.35,
+                ),
+              ),
               const SizedBox(height: 16),
               const FieldLabel(text: 'Password'),
               const SizedBox(height: 8),

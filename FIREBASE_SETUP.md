@@ -63,9 +63,17 @@ new plugins.
 firebase deploy --only firestore:rules --project donify-c35ab
 ```
 
-The baseline rules allow signed-in users to read the shared workspace. For a
-public launch, move privileged writes (donation assignment, NGO verification)
-behind Cloud Functions or custom claims.
+The rules make `role` and `status` privileged: a signed-in user can edit their
+own profile but cannot promote themselves, and only an administrator can verify
+or suspend NGOs. The first administrator is claimed once through
+`donify_meta/bootstrap`, and that claim is restricted to the owner email in
+`isSetupOwner()` (currently `umershakeel.cs@gmail.com`) with a verified email
+address. Change that address and redeploy the rules before handing the workspace
+to a different owner.
+
+Operational collections (donations, schedules, requests, matches, notifications
+and audit entries) are still writable by any signed-in partner. Move those
+writes behind Cloud Functions or a trusted server before a public launch.
 
 ## 4. Deploy the web app
 
@@ -78,7 +86,8 @@ firebase deploy --only hosting --project donify-c35ab
 ```
 
 Live URL: **https://donify-c35ab.web.app**. Open it once and create the
-administrator from the sign-in screen.
+administrator from the sign-in screen using the owner email configured in
+`firestore.rules`.
 
 ## 5. Build and run
 
@@ -130,9 +139,13 @@ v3 (Firebase UID, cooldowns, tombstones) without losing local data.
   accounts. Their first online sign-in links them to Firebase if the email is
   available.
 - **No administrator is seeded.** A fresh install shows **Set up
-  administrator** on the sign-in screen. The chosen email/password becomes the
-  only admin account; when online it is created in Firebase Auth and Firestore.
-  After that, other devices are told that an administrator already exists.
+  administrator** on the sign-in screen. Use the owner email configured in
+  `firestore.rules`; when online, the chosen email/password becomes a Firebase
+  Auth account and the profile is mirrored to Firestore. The first attempt
+  sends a verification email — click the link and submit the form again to
+  finish. The first setup also claims `donify_meta/bootstrap`, which Firestore
+  uses to authorise role and NGO changes. After that, other devices are told
+  that an administrator already exists.
 - Self-service password changes update Firebase when a session is present.
   Administrator resets apply locally and also trigger a Firebase password
   reset email when Firebase is configured.
@@ -164,12 +177,13 @@ queued before sign-in simply stay in `sync_outbox`.
 | `permission-denied` in logs | Deploy `firestore.rules`; confirm the user is signed in to Firebase. |
 | Sign-in works offline, not online | The Firebase account may use a different password; change it while online or use password recovery. |
 | Sync count does not drop | Inspect `sync_outbox.last_error` in the admin panel; usually rules or network. |
+| Admin setup cannot claim the workspace | Use the owner email in `firestore.rules` (`isSetupOwner()`), or change it and redeploy. If a failed attempt left an orphaned `donify_meta/bootstrap`, delete that document in the Firebase console (clients cannot delete it) and retry. |
 | Web sign-in fails with `auth/unauthorized-domain` | Add the host (for example `localhost`) under Firebase **Authentication → Settings → Authorized domains**. |
 | Windows build fails with symlink error | Enable Windows **Developer Mode** so Flutter can create plugin links. |
 
 ## Verification
 
-`flutter analyze`, `flutter test` (48 tests) and `flutter build web --release`
+`flutter analyze`, `flutter test` (53 tests) and `flutter build web --release`
 pass. Against `donify-c35ab`, the following were confirmed with real network
 calls:
 

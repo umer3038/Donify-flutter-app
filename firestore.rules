@@ -1,30 +1,132 @@
 rules_version = '2';
 
-// Donify baseline rules.
+// Donify security rules.
 //
-// The app is offline-first and trusts its own validated flows, so any
-// signed-in partner can write the shared workspace. This is enough for a
-// private deployment or demo. For a public launch, move privileged writes
-// (donation assignment, NGO verification, role changes) behind Cloud Functions
-// or custom claims and tighten the matches below.
+// The app is offline-first, but Firestore is the shared authority for anything
+// that grants power. Two documents are special:
+//
+//   donify_meta/bootstrap  - create-only claim naming the first administrator's
+//                            Firebase uid.
+//   donify_users/<uid>     - profile mirror; `role` and `status` are privileged.
+//
+// A signed-in user can edit their own profile but cannot change their role or
+// status, so nobody can promote themselves to administrator. Administrators
+// (the bootstrap owner or a profile already marked `role: admin`) can manage
+// users and NGO verification.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
       return request.auth != null;
     }
 
+    function bootstrapDoc() {
+      return /databases/$(database)/documents/donify_meta/bootstrap;
+    }
+
+    function isBootstrapAdmin() {
+      return signedIn()
+        && exists(bootstrapDoc())
+        && get(bootstrapDoc()).data.admin_uid == request.auth.uid;
+    }
+
+    // Additional administrators are recognised through their own profile.
+    // That is safe because only an existing administrator can set `role` to
+    // `admin` (see the users rule below), so the check cannot be self-granted.
+    function isAdmin() {
+      return signedIn()
+        && (
+          isBootstrapAdmin()
+          || (
+            exists(/databases/$(database)/documents/donify_users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/donify_users/$(request.auth.uid)).data.role == 'admin'
+          )
+        );
+    }
+
+    // The NGO a partner account belongs to, if any. Online accounts use their
+    // Firebase uid as the profile document id.
+    function myNgoId() {
+      return exists(/databases/$(database)/documents/donify_users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/donify_users/$(request.auth.uid)).data.ngo_id
+        : null;
+    }
+
+    // Only the workspace owner may claim the first administrator. Change this
+    // address (and redeploy the rules) if the platform is handed to someone
+    // else. The address must also be verified, so creating an account with
+    // someone else's email is not enough to win the first-run race.
+    function isSetupOwner() {
+      return signedIn()
+        && request.auth.token.email == 'umershakeel.cs@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // The first administrator claims the workspace exactly once. The document
+    // is create-only, so two devices racing for setup cannot both win: the
+    // loser's create is rejected because the document already exists.
+    //
+    // Claiming is limited to the configured owner and to accounts that do not
+    // already have a profile under their Firebase uid, so an existing donor or
+    // partner cannot promote themselves later.
+    match /donify_meta/bootstrap {
+      allow read: if signedIn();
+      allow create: if isSetupOwner()
+        && request.resource.data.admin_uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/donify_users/$(request.auth.uid));
+      allow update, delete: if false;
+    }
+
     // Shared profile mirror. Credentials and recovery answers never leave the
-    // device; only these profile fields are written. Local ids can differ from
-    // the Firebase Auth uid for accounts created before Firebase was enabled,
-    // which is why ownership is not checked by uid here.
+    // device; only these profile fields are written.
+    //
+    // Ownership is checked by document id, which equals the Firebase uid for
+    // accounts created while online. Legacy local-only profiles stay readable
+    // but can only be changed by an administrator.
     match /donify_users/{userId} {
-      allow read, create, update: if signedIn();
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && (
+          request.resource.data.role != 'admin'
+          || (isAdmin() && request.resource.data.firebase_uid == request.auth.uid)
+        );
+      allow update: if signedIn()
+        && (
+          isAdmin()
+          || (
+            (
+              userId == request.auth.uid
+              || resource.data.firebase_uid == request.auth.uid
+            )
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.firebase_uid == resource.data.firebase_uid
+          )
+        );
       allow delete: if false;
     }
 
+    // NGO profiles can be created by a registering partner. Only an
+    // administrator may change verification or activation; a partner may edit
+    // the profile of the NGO they belong to.
     match /donify_ngos/{docId} {
-      allow read, write: if signedIn();
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update: if signedIn()
+        && (
+          isAdmin()
+          || (
+            myNgoId() != null
+            && myNgoId() == docId
+            && request.resource.data.verification_status == resource.data.verification_status
+            && request.resource.data.active == resource.data.active
+          )
+        );
+      allow delete: if isAdmin();
     }
+
+    // Operational rows. These are still client-authoritative: any signed-in
+    // partner can write them, which is acceptable for a trusted deployment but
+    // should move behind Cloud Functions before opening the platform publicly.
     match /donify_ngo_requests/{docId} {
       allow read, write: if signedIn();
     }
@@ -45,12 +147,14 @@ service cloud.firestore {
     }
 
     // Notification rows reference the local user id, which is not always the
-    // Firebase uid. Tighten this once ids are migrated.
+    // Firebase uid. Any signed-in partner can write them, so treat them as
+    // advisory rather than a private inbox until ids are migrated.
     match /donify_notifications/{docId} {
       allow read, write: if signedIn();
     }
 
-    // Audit entries are append-only in the client.
+    // Audit entries are append-only in the client. They are not tamper-proof
+    // against a signed-in partner and must not be used as a legal record.
     match /donify_audit_logs/{docId} {
       allow read: if signedIn();
       allow create: if signedIn();

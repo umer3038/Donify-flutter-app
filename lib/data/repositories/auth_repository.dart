@@ -408,21 +408,42 @@ class AuthRepository {
     }
 
     // Create the shared Firebase credential first so the local id can match
-    // the Firebase uid whenever the device is online.
+    // the Firebase uid whenever the device is online. A previous attempt may
+    // already have created the credential and stopped for email verification,
+    // so an existing account is resumed by signing in with the same password.
     String? firebaseUid;
     final firebase = _firebase;
     if (firebase?.isAvailable == true) {
-      final created = await firebase!.createAccount(
+      var created = await firebase!.createAccount(
         email: normalized,
         password: password,
       );
-      if (created.success) {
-        firebaseUid = created.uid;
-      } else if (created.errorCode == 'email-already-in-use') {
-        await firebase.signOut();
-        throw const AppException(
-          'An account with this email already exists. Sign in with it instead.',
+      if (!created.success && created.errorCode == 'email-already-in-use') {
+        created = await firebase.signIn(
+          email: normalized,
+          password: password,
         );
+        if (!created.success) {
+          await firebase.signOut();
+          throw const AppException(
+            'An account with this email already exists. Sign in with it instead.',
+          );
+        }
+      }
+      if (created.success) {
+        // The workspace owner must prove control of the email before the
+        // server accepts the administrator claim. Verification is checked on
+        // every retry, so the setup can be resumed after clicking the link.
+        final verified = await firebase.isEmailVerified();
+        if (!verified) {
+          await firebase.sendEmailVerification();
+          await firebase.signOut();
+          throw AppException(
+            'Check $normalized for a verification link, then tap '
+            '"Create administrator" again.',
+          );
+        }
+        firebaseUid = created.uid;
       }
     }
 
@@ -470,6 +491,29 @@ class AuthRepository {
         throw const AppException(
           'Could not confirm the administrator list with the server. Check '
           'your connection and try again.',
+        );
+      }
+    }
+
+    // Claim the server-side bootstrap document before writing the local admin.
+    // Firestore rules use it to decide who may grant roles and verify NGOs, so
+    // a device that cannot claim it must not create a second administrator.
+    if (firebaseUid != null && remote != null && remote.isConfigured) {
+      var claimed = false;
+      try {
+        claimed = await remote
+            .claimAdministratorBootstrap()
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        claimed = false;
+      }
+      if (!claimed) {
+        await firebase?.deleteCurrentAccount();
+        await firebase?.signOut();
+        throw const AppException(
+          'Could not claim administrator access on the server. Another device '
+          'may have set up the workspace already, or the connection dropped. '
+          'Sign in instead, or try again on a stable connection.',
         );
       }
     }

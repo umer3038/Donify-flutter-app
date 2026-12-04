@@ -114,6 +114,33 @@ class FirebaseAuthService {
     }
   }
 
+  /// Sends (or resends) the Firebase verification email for the signed-in
+  /// account. The first administrator must verify the address before the
+  /// server will accept the bootstrap claim.
+  Future<bool> sendEmailVerification() async {
+    final user = _auth?.currentUser;
+    if (user == null) return false;
+    try {
+      await user.sendEmailVerification();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Reloads the current credential and reports whether its email is verified.
+  Future<bool> isEmailVerified() async {
+    final auth = _auth;
+    final user = auth?.currentUser;
+    if (user == null) return false;
+    try {
+      await user.reload();
+      return auth!.currentUser?.emailVerified ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> sendPasswordResetEmail(String email) async {
     final auth = _auth;
     if (auth == null) return false;
