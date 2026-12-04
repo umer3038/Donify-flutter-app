@@ -214,6 +214,7 @@ class AuthRepository {
     // online. Failures are ignored so offline sign-in keeps working. The uid
     // is only written once the address is verified, because the server uses
     // that verified email to authorise taking over a pre-Firebase profile.
+    var pendingVerification = false;
     if (_firebase?.isAvailable == true) {
       if (firebaseUid == null) {
         final linked = await _firebase!.linkAccount(
@@ -225,6 +226,7 @@ class AuthRepository {
           if (verified) {
             upgrades['firebase_uid'] = linked.uid;
           } else {
+            pendingVerification = true;
             await _firebase.sendEmailVerification();
           }
         }
@@ -238,7 +240,10 @@ class AuthRepository {
       where: 'id = ?',
       whereArgs: [user.id],
     );
-    await _enqueueUserSync(user.id);
+    // An unverified legacy profile is not pushed yet: the server only accepts
+    // the uid link after the address is verified, so queuing it now would just
+    // create a permanent permission-denied entry.
+    if (!pendingVerification) await _enqueueUserSync(user.id);
 
     await _createSession(user.id);
     await _db.recordAudit(
