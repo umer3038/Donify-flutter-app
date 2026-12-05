@@ -424,12 +424,17 @@ class AuthRepository {
     // already have created the credential and stopped for email verification,
     // so an existing account is resumed by signing in with the same password.
     String? firebaseUid;
+    // Only an account created by this attempt may be rolled back. Resuming an
+    // existing credential (for example the owner retrying setup) must never
+    // delete the account that already owns the workspace.
+    var createdFreshAccount = false;
     final firebase = _firebase;
     if (firebase?.isAvailable == true) {
       var created = await firebase!.createAccount(
         email: normalized,
         password: password,
       );
+      createdFreshAccount = created.success;
       if (!created.success && created.errorCode == 'email-already-in-use') {
         created = await firebase.signIn(
           email: normalized,
@@ -487,18 +492,28 @@ class AuthRepository {
         }
       }
       if (existing != null) {
-        await firebase?.deleteCurrentAccount();
+        final existingUid =
+            existing['firebase_uid'] as String? ?? existing['id'] as String?;
+        final isSelf = existingUid != null && existingUid == firebaseUid;
+        if (createdFreshAccount) {
+          await firebase?.deleteCurrentAccount();
+        }
         await firebase?.signOut();
-        throw const AppException(
-          'This workspace already has an administrator. Ask them to grant '
-          'you access instead of creating a new one.',
+        throw AppException(
+          isSelf
+              ? 'This email is already the workspace administrator. '
+                    'Sign in instead.'
+              : 'This workspace already has an administrator. Ask them to '
+                    'grant you access instead of creating a new one.',
         );
       }
       if (lastError != null) {
         // The account exists but the backend could not confirm whether an
         // administrator is already there. Keep the credential usable for a
         // retry instead of silently creating a second administrator.
-        await firebase?.deleteCurrentAccount();
+        if (createdFreshAccount) {
+          await firebase?.deleteCurrentAccount();
+        }
         await firebase?.signOut();
         throw const AppException(
           'Could not confirm the administrator list with the server. Check '
@@ -520,7 +535,9 @@ class AuthRepository {
         claimed = false;
       }
       if (!claimed) {
-        await firebase?.deleteCurrentAccount();
+        if (createdFreshAccount) {
+          await firebase?.deleteCurrentAccount();
+        }
         await firebase?.signOut();
         throw const AppException(
           'Could not claim administrator access on the server. Another device '
