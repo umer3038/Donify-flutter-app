@@ -199,8 +199,7 @@ class FirestoreRemoteApi implements RemoteApi {
   }
 
   @override
-  Future<bool> claimAdministratorBootstrap() async {
-    final user = FirebaseAuth.instance.currentUser;
+  Future<bool> claimAdministratorBootstrap() async {    final user = FirebaseAuth.instance.currentUser;
     if (user == null) return false;
 
     final doc = _firestore.collection('donify_meta').doc('bootstrap');
@@ -237,6 +236,24 @@ class FirestoreRemoteApi implements RemoteApi {
       final after = await doc.get();
       return after.data()?['admin_uid'] == user.uid;
     } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> administratorExists() async {
+    try {
+      // The bootstrap document is readable without a session so a new device
+      // can tell that the workspace is already claimed before signing in.
+      final doc = await _firestore
+          .collection('donify_meta')
+          .doc('bootstrap')
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 6));
+      final uid = doc.data()?['admin_uid'];
+      return doc.exists && uid is String && uid.isNotEmpty;
+    } catch (_) {
+      // A network or rules failure must not block the local first-run flow.
       return false;
     }
   }

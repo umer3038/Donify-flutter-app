@@ -552,6 +552,28 @@ class AuthRepository {
 
   Stream<bool> watchHasAdministrator() => _db.watch(hasAdministrator);
 
+  /// Whether an administrator exists locally or, when the shared backend is
+  /// reachable, on the server.
+  ///
+  /// A fresh device starts with an empty local mirror, so checking only
+  /// [hasAdministrator] would offer first-run setup again even though the
+  /// workspace is already claimed. This consults the server bootstrap marker
+  /// to close that gap.
+  Future<bool> administratorExistsEverywhere() async {
+    if (await hasAdministrator()) return true;
+    final remote = _remote;
+    if (remote == null || !remote.isConfigured) return false;
+    try {
+      return await remote
+          .administratorExists()
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // Permissive on failure: the server still refuses a second admin, and a
+      // transient error must not block a genuine first-run on a new workspace.
+      return false;
+    }
+  }
+
   /// Creates the first platform administrator.
   ///
   /// Donify ships without a seeded administrator, so no credentials live in

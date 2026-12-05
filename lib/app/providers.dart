@@ -96,10 +96,19 @@ final currentUserProvider = StreamProvider<AppUser?>(
 );
 
 /// False on a brand-new install, which unlocks the one-time administrator
-/// setup. Hides the setup entry point once an administrator exists.
-final administratorExistsProvider = StreamProvider<bool>(
-  (ref) => ref.watch(authRepositoryProvider).watchHasAdministrator(),
-);
+/// setup. Hides the setup entry point once an administrator exists locally or
+/// on the shared backend, so additional devices do not offer first-run setup
+/// after the workspace has already been claimed.
+final administratorExistsProvider = StreamProvider<bool>((ref) {
+  final repository = ref.watch(authRepositoryProvider);
+  // Probe the backend at most once per provider lifetime; the local stream
+  // re-emits on every database change.
+  bool? remoteAdmin;
+  return repository.watchHasAdministrator().asyncMap((local) async {
+    if (local) return true;
+    return remoteAdmin ??= await repository.administratorExistsEverywhere();
+  });
+});
 
 // --------------------------------------------------------------------- NGOs
 final ngosProvider = StreamProvider<List<Ngo>>(

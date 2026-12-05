@@ -17,6 +17,8 @@ class FakeRemote implements RemoteApi {
 
   bool failing;
   bool ready = true;
+  /// Whether the shared workspace already has an administrator.
+  bool adminExists = false;
   final List<SyncOperation> pushed = [];
   final Map<String, RemoteChange> documents = {};
   final StreamController<RemoteChange> _changes =
@@ -88,6 +90,9 @@ class FakeRemote implements RemoteApi {
 
   @override
   Future<bool> claimAdministratorBootstrap() async => true;
+
+  @override
+  Future<bool> administratorExists() async => adminExists;
 
   @override
   Future<void> close() async {
@@ -434,5 +439,22 @@ void main() {
     expect(operation.payload.containsKey('password_salt'), isFalse);
     expect(operation.payload.containsKey('recovery_answer_hash'), isFalse);
     expect(operation.payload.containsKey('recovery_answer_salt'), isFalse);
+  });
+
+  test('a remote administrator hides first-run setup on a fresh device', () async {
+    // The local mirror starts empty on a new device, but another device has
+    // already claimed the workspace, so setup must not be offered again.
+    final auth = AuthRepository(database, remote: remote);
+    expect(await auth.hasAdministrator(), isFalse);
+
+    remote.adminExists = true;
+    expect(await auth.administratorExistsEverywhere(), isTrue);
+
+    // An offline build with no backend keeps the normal first-run behaviour.
+    final offline = AuthRepository(database);
+    expect(await offline.administratorExistsEverywhere(), isFalse);
+
+    remote.adminExists = false;
+    expect(await auth.administratorExistsEverywhere(), isFalse);
   });
 }

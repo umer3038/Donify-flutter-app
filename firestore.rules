@@ -69,7 +69,10 @@ service cloud.firestore {
     // already have a profile under their Firebase uid, so an existing donor or
     // partner cannot promote themselves later.
     match /donify_meta/bootstrap {
-      allow read: if signedIn();
+      // Public read lets a brand-new device confirm the workspace is already
+      // claimed before sign-in, so it does not offer first-run setup again.
+      // The document only holds the owning administrator's uid and a timestamp.
+      allow read: if true;
       allow create: if isSetupOwner()
         && request.resource.data.admin_uid == request.auth.uid
         && !exists(/databases/$(database)/documents/donify_users/$(request.auth.uid));

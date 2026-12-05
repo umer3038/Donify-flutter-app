@@ -48,6 +48,15 @@ abstract class RemoteApi {
   /// backend is unavailable or another account claimed it first.
   Future<bool> claimAdministratorBootstrap() async => false;
 
+  /// Whether the shared workspace already has an administrator.
+  ///
+  /// This is a read-only probe used to hide the one-time "Set up
+  /// administrator" entry point on additional devices. It is read before
+  /// sign-in, so the backend must expose the bootstrap marker publicly. The
+  /// default (offline) implementation reports `false`, which keeps the local
+  /// first-run flow working exactly as before.
+  Future<bool> administratorExists() async => false;
+
   Future<void> close();
 }
 
@@ -154,6 +163,9 @@ class NoopRemoteApi implements RemoteApi {
 
   @override
   Future<bool> claimAdministratorBootstrap() async => false;
+
+  @override
+  Future<bool> administratorExists() async => false;
 
   @override
   Future<void> close() async {}
