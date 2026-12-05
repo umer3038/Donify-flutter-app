@@ -9,6 +9,8 @@ import 'package:donify/data/sync/sync_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support/seeded_database.dart';
+
 /// In-memory backend used to exercise the sync pipeline without Firebase.
 class FakeRemote implements RemoteApi {
   FakeRemote({this.failing = false});
@@ -118,7 +120,7 @@ void main() {
   late SyncService sync;
 
   setUp(() async {
-    database = await AppDatabase.openInMemory(
+    database = await openSeededDatabase(
       factory: databaseFactoryFfiNoIsolate,
     );
     remote = FakeRemote();

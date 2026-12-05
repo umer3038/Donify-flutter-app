@@ -9,7 +9,6 @@ import '../../core/formatting.dart';
 import '../../domain/models/cooldown.dart';
 import '../../domain/models/user.dart';
 import 'database_factory.dart';
-import 'seed.dart';
 
 /// Offline-first SQLite database.
 ///
@@ -24,16 +23,19 @@ class AppDatabase {
   final _changeSignal = StreamController<void>.broadcast();
   final _uuid = const Uuid();
 
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   /// How long an NGO must wait before publishing another request in the same
   /// category after fulfilling or closing one.
   static const Duration categoryCooldownDuration = Duration(hours: 1);
 
+  /// Opens the production database.
+  ///
+  /// A real install starts with no accounts or content. Tests use the helper in
+  /// `test/support/seeded_database.dart`, which is not compiled into the app.
   static Future<AppDatabase> open({
     DatabaseFactory? factory,
     String? path,
-    bool seed = true,
     bool singleInstance = true,
   }) async {
     final resolvedFactory = factory ?? await createDatabaseFactory();
@@ -43,7 +45,7 @@ class AppDatabase {
       options: OpenDatabaseOptions(
         version: schemaVersion,
         // Test databases are all `:memory:`; sharing one connection would
-        // leak state (sessions, seed data) between tests.
+        // leak state (sessions, fixture rows) between tests.
         singleInstance: singleInstance,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) async {
@@ -55,17 +57,7 @@ class AppDatabase {
             _migrate(db, oldVersion, newVersion),
       ),
     );
-    final appDatabase = AppDatabase._(database);
-    if (seed) {
-      final seeded = await seedDemoData(database, appDatabase.newId);
-      // Demo rows are inserted directly, so they would otherwise never reach
-      // the shared backend. Queue them once so every device sees the same
-      // starting workspace.
-      if (seeded) {
-        await appDatabase.enqueueAllRowsForSync();
-      }
-    }
-    return appDatabase;
+    return AppDatabase._(database);
   }
 
   static Future<bool> _tableExists(Database db, String table) async {
@@ -177,15 +169,188 @@ class AppDatabase {
         'ON sync_tombstones (deleted_at)',
       );
     }
+    if (oldVersion < 4) {
+      await _removeDemoData(db);
+    }
   }
 
-  /// Used by widget tests before the app is bootstrapped.
+  /// Removes the demo workspace that older releases seeded on first launch.
+  ///
+  /// Rows are identified by the stable ids from the old test fixture, so real
+  /// accounts and content created after the upgrade are left untouched. Queued
+  /// uploads and audit rows tied to the demo data are removed too, and
+  /// tombstones are written so an older remote copy cannot resurrect the demo
+  /// workspace.
+  static Future<void> _removeDemoData(Database db) async {
+    const demoUsers = <String>{
+      'user-sarah',
+      'user-daniel',
+      'user-grace',
+      'user-ama',
+      'user-kwame',
+      'user-bright',
+    };
+    const demoNgos = <String>{
+      'ngo-hope',
+      'ngo-warm',
+      'ngo-green',
+      'ngo-bright',
+    };
+    const demoRequests = <String>{
+      'req-food',
+      'req-water',
+      'req-jackets',
+      'req-blankets',
+      'req-school',
+      'req-hygiene',
+      'req-books',
+    };
+    const demoDonations = <String>{
+      'don-food-active',
+      'don-jackets',
+      'don-school',
+      'don-water-cancelled',
+    };
+    const demoSchedules = <String>{'sch-weekly', 'sch-monthly'};
+    const demoRules = <String>{'rule-medical', 'rule-food'};
+    const demoMatches = <String>{'match-seed-food'};
+    const demoNotifications = <String>{
+      'notif-welcome-sarah',
+      'notif-handoff-sarah',
+      'notif-assigned-hope',
+    };
+    final allDemoIds = <String>{
+      ...demoUsers,
+      ...demoNgos,
+      ...demoRequests,
+      ...demoDonations,
+      ...demoSchedules,
+      ...demoRules,
+      ...demoMatches,
+      ...demoNotifications,
+    };
+    final now = serializeDate(DateTime.now());
+
+    Future<void> deleteWhere(
+      String table,
+      String where,
+      List<Object?> args,
+    ) async {
+      if (!await _tableExists(db, table)) return;
+      await db.delete(table, where: where, whereArgs: args);
+    }
+
+    Future<void> deleteIds(String table, Set<String> ids) async {
+      if (ids.isEmpty || !await _tableExists(db, table)) return;
+      final placeholders = List.filled(ids.length, '?').join(',');
+      await db.delete(
+        table,
+        where: 'id IN ($placeholders)',
+        whereArgs: ids.toList(),
+      );
+    }
+
+    // Remove queued uploads for demo rows before deleting them. Some queued
+    // payloads only reference the demo ids inside JSON, so the payload text is
+    // checked as a fallback.
+    if (await _tableExists(db, 'sync_outbox')) {
+      final rows = await db.query(
+        'sync_outbox',
+        columns: ['id', 'entity_id', 'payload'],
+      );
+      for (final row in rows) {
+        final entityId = row['entity_id'] as String? ?? '';
+        final payload = row['payload'] as String? ?? '';
+        final isDemo =
+            allDemoIds.contains(entityId) ||
+            demoUsers.any((id) => payload.contains(id)) ||
+            demoNgos.any((id) => payload.contains(id));
+        if (isDemo) {
+          await db.delete(
+            'sync_outbox',
+            where: 'id = ?',
+            whereArgs: [row['id']],
+          );
+        }
+      }
+    }
+
+    // Audit entries are linked to demo actors or entities. Delete them before
+    // the rows they describe so the admin trail does not keep stale names.
+    if (await _tableExists(db, 'audit_logs')) {
+      final actors = demoUsers.toList();
+      final entities = allDemoIds.toList();
+      await db.delete(
+        'audit_logs',
+        where:
+            'actor_id IN (${List.filled(actors.length, '?').join(',')}) '
+            'OR entity_id IN (${List.filled(entities.length, '?').join(',')})',
+        whereArgs: [...actors, ...entities],
+      );
+    }
+
+    // Child rows first; users and NGOs last so foreign keys stay valid.
+    await deleteWhere(
+      'notifications',
+      'user_id IN (${List.filled(demoUsers.length, '?').join(',')})',
+      demoUsers.toList(),
+    );
+    await deleteWhere(
+      'ngo_category_cooldowns',
+      'ngo_id IN (${List.filled(demoNgos.length, '?').join(',')})',
+      demoNgos.toList(),
+    );
+    await deleteIds('matches', demoMatches);
+    await deleteIds('donations', demoDonations);
+    await deleteIds('schedules', demoSchedules);
+    await deleteIds('auto_rules', demoRules);
+    await deleteIds('ngo_requests', demoRequests);
+    await deleteIds('users', demoUsers);
+    await deleteIds('ngos', demoNgos);
+
+    if (await _tableExists(db, 'app_meta')) {
+      await db.delete(
+        'app_meta',
+        where: 'key IN (?, ?)',
+        whereArgs: ['seeded', 'seeded_at'],
+      );
+    }
+
+    // Remember the deletion so an older remote document cannot re-create the
+    // demo workspace on the next pull.
+    if (await _tableExists(db, 'sync_tombstones')) {
+      final byType = <String, Set<String>>{
+        'user': demoUsers,
+        'ngo': demoNgos,
+        'ngo_request': demoRequests,
+        'donation': demoDonations,
+        'schedule': demoSchedules,
+        'auto_rule': demoRules,
+        'match': demoMatches,
+        'notification': demoNotifications,
+      };
+      for (final entry in byType.entries) {
+        for (final id in entry.value) {
+          await db.insert(
+            'sync_tombstones',
+            {
+              'entity_type': entry.key,
+              'entity_id': id,
+              'deleted_at': now,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+    }
+  }
+
+  /// Opens an empty in-memory database. Test helpers add their own fixture.
   static Future<AppDatabase> openInMemory({DatabaseFactory? factory}) async {
     final resolvedFactory = factory ?? await createDatabaseFactory();
     return open(
       factory: resolvedFactory,
       path: inMemoryDatabasePath,
-      seed: true,
       singleInstance: false,
     );
   }
@@ -321,9 +486,9 @@ class AppDatabase {
 
   /// Queues every row currently stored locally.
   ///
-  /// Used once after first-run seeding so demo content reaches the backend
-  /// instead of staying device-local. User rows use [AppUser.toSyncMap] so
-  /// credentials are never uploaded.
+  /// Queues every local row. Used by tests after loading a fixture, and by
+  /// maintenance flows that need to repair a partially uploaded workspace.
+  /// User rows use [AppUser.toSyncMap] so credentials are never uploaded.
   Future<void> enqueueAllRowsForSync() async {
     for (final entityType in syncEntityOrder) {
       final table = entityTables[entityType];
@@ -561,6 +726,20 @@ class AppDatabase {
       await _deleteRow(table, entityId, values);
       notifyChanged();
       return true;
+    }
+
+    // A tombstone that is at least as new as the remote row wins. This stops a
+    // stale listener or an offline device from resurrecting a deleted row.
+    final tombstones = await db.query(
+      'sync_tombstones',
+      columns: ['deleted_at'],
+      where: 'entity_type = ? AND entity_id = ?',
+      whereArgs: [entityType, entityId],
+      limit: 1,
+    );
+    if (tombstones.isNotEmpty) {
+      final deletedAt = parseDate(tombstones.first['deleted_at']);
+      if (deletedAt != null && !remoteAt.isAfter(deletedAt)) return false;
     }
 
     if (table == 'ngo_category_cooldowns') {

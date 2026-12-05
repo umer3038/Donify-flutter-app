@@ -6,6 +6,8 @@ import 'package:donify/domain/models/ngo_request.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support/seeded_database.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
@@ -14,7 +16,7 @@ void main() {
   late NgoRepository ngos;
 
   setUp(() async {
-    database = await AppDatabase.openInMemory(
+    database = await openSeededDatabase(
       factory: databaseFactoryFfiNoIsolate,
     );
     ngos = NgoRepository(database);

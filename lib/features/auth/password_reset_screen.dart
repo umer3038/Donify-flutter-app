@@ -270,12 +270,6 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
                   ),
                 ),
               ),
-            const SizedBox(height: 20),
-            const Text(
-              'Demo accounts use the answer “accra”.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 10, color: AppColors.textLight),
-            ),
           ],
         ),
       ),

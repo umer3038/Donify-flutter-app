@@ -1,14 +1,15 @@
+import 'package:donify/core/enums.dart';
+import 'package:donify/core/formatting.dart';
+import 'package:donify/core/hash_runner.dart';
+import 'package:donify/core/hashing.dart';
 import 'package:sqflite_common/sqlite_api.dart';
 
-import '../../core/enums.dart';
-import '../../core/formatting.dart';
-import '../../core/hash_runner.dart';
-import '../../core/hashing.dart';
-
-/// Idempotent demo data so every new install has a coherent, browsable state.
+/// Deterministic fixture used only by tests.
 ///
-/// Returns `true` when this call inserted the demo rows, so the caller can
-/// queue them for remote sync.
+/// Production code does not import this file, so no demo credentials or
+/// content are compiled into a release build.
+///
+/// Returns `true` when this call inserted the fixture rows.
 Future<bool> seedDemoData(Database db, String Function() newId) async {
   final alreadySeeded = await db.query(
     'app_meta',

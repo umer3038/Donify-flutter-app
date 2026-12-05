@@ -6,6 +6,8 @@ import 'package:donify/data/repositories/notification_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support/seeded_database.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
@@ -15,7 +17,7 @@ void main() {
   late NotificationRepository notifications;
 
   setUp(() async {
-    database = await AppDatabase.openInMemory(
+    database = await openSeededDatabase(
       factory: databaseFactoryFfiNoIsolate,
     );
     auth = AuthRepository(database);
@@ -263,5 +265,22 @@ void main() {
       ),
       throwsA(isA<AppException>()),
     );
+  });
+
+  test('a production database starts without demo accounts or content', () async {
+    final production = await AppDatabase.open(
+      factory: databaseFactoryFfiNoIsolate,
+      path: inMemoryDatabasePath,
+      singleInstance: false,
+    );
+    try {
+      expect(await production.db.query('users'), isEmpty);
+      expect(await production.db.query('ngos'), isEmpty);
+      expect(await production.db.query('donations'), isEmpty);
+      expect(await production.db.query('ngo_requests'), isEmpty);
+      expect(await production.db.query('app_meta'), isEmpty);
+    } finally {
+      await production.close();
+    }
   });
 }

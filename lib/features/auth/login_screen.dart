@@ -67,12 +67,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
-  Future<void> _useDemo(String email, String password) async {
-    _emailCtrl.text = email;
-    _passCtrl.text = password;
-    await _login();
-  }
-
   InputDecoration _inputDecoration({
     required String hint,
     required IconData icon,
@@ -150,7 +144,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   onFieldSubmitted: (_) =>
                       FocusScope.of(context).requestFocus(_passwordFocus),
                   decoration: _inputDecoration(
-                    hint: 'donor@donify.org',
+                    hint: 'you@example.com',
                     icon: Icons.mail_outline,
                   ),
                 ),
@@ -247,46 +241,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 22),
-                Row(
-                  children: const [
-                    Expanded(child: Divider()),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        'DEMO ACCOUNTS',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textLight,
-                          letterSpacing: 1,
-                        ),
-                      ),
-                    ),
-                    Expanded(child: Divider()),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    ActionChip(
-                      avatar: const Icon(Icons.volunteer_activism, size: 16),
-                      label: const Text('Donor'),
-                      onPressed: _loading
-                          ? null
-                          : () => _useDemo('donor@donify.org', 'pass123'),
-                    ),
-                    ActionChip(
-                      avatar: const Icon(Icons.business, size: 16),
-                      label: const Text('NGO'),
-                      onPressed: _loading
-                          ? null
-                          : () => _useDemo('hope_ngo@donify.org', 'pass123'),
-                    ),
-                  ],
-                ),
                 if (hasAdministrator == false) ...[
                   const SizedBox(height: 20),
                   Center(

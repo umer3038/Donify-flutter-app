@@ -97,7 +97,9 @@ flutter run -d chrome
 ```
 
 On first launch after the upgrade, existing installs migrate SQLite to schema
-v3 (Firebase UID, cooldowns, tombstones) without losing local data.
+v4 (Firebase UID, cooldowns, tombstones, demo cleanup) without losing real
+accounts or content. The old demo workspace is removed and tombstoned so it
+cannot be restored by sync.
 
 ## How sync works
 
@@ -109,9 +111,9 @@ v3 (Firebase UID, cooldowns, tombstones) without losing local data.
   `sync_outbox`. The uploader drains the outbox on launch, on resume, within
   about a second of any local write, every 30 seconds as a safety net, and on
   the admin **Sync now** button.
-- **First run:** the demo seed is queued as well, so a new install uploads the
-  full starter workspace instead of leaving it device-local. Seeded rows carry a
-  2025 baseline `updated_at`; before uploading, the client fetches the remote
+- **First run:** a production install starts empty — no demo accounts or
+  content are uploaded. Rows appear as real users register, partners publish
+  requests and donors give. Before uploading, the client fetches the remote
   document and skips the write when Firestore already holds a newer version, so
   a second device can never reset live data.
 - **Reads:** Firestore snapshot listeners apply each document into SQLite.
@@ -137,8 +139,8 @@ v3 (Firebase UID, cooldowns, tombstones) without losing local data.
   profile cannot be claimed by someone who only knows its email.
 - On a new device, the first sign-in for an account created elsewhere uses
   Firebase Auth and downloads the profile before opening the dashboard.
-- Demo accounts (`donor@donify.org`, `hope_ngo@donify.org`) remain seed
-  accounts for evaluation. Remove or change them before using real data.
+- **No demo accounts ship in release builds.** A fresh install is empty; use
+  the first-run administrator setup, then register real donors and partners.
 - **No administrator is seeded.** A fresh install shows **Set up
   administrator** on the sign-in screen. Use the owner email configured in
   `firestore.rules`; when online, the chosen email/password becomes a Firebase
@@ -190,8 +192,8 @@ pass. Against `donify-c35ab`, the following were confirmed with real network
 calls:
 
 - Firebase initialises on web; the JS SDK loads with no console errors.
-- A demo account signs in, is created in Firebase Auth, and its profile plus all
-  seeded rows are written to the `donify_*` collections.
+- The demo accounts and demo workspace were removed from the app and the live
+  project. A fresh Firestore workspace starts empty.
 - Editing a request document in Firestore updates the running app within
   seconds via the snapshot listener.
 - Synced user documents contain profile fields only (no hashes or answers).

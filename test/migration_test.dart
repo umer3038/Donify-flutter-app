@@ -8,7 +8,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
 
-  test('schema v1 databases migrate to v3 without losing accounts', () async {
+  test('schema v1 databases migrate to v4 without losing accounts', () async {
     final directory = await Directory.systemTemp.createTemp('donify_migration');
     final path = '${directory.path}${Platform.pathSeparator}donify.sqlite';
 
@@ -59,7 +59,6 @@ void main() {
     final upgraded = await AppDatabase.open(
       factory: databaseFactoryFfiNoIsolate,
       path: path,
-      seed: false,
       singleInstance: false,
     );
 
@@ -121,6 +120,128 @@ void main() {
           'idx_cooldowns_expiry',
           'idx_tombstones_deleted',
         ]),
+      );
+    } finally {
+      await upgraded.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test('schema v3 demo workspace is purged on upgrade to v4', () async {
+    final directory = await Directory.systemTemp.createTemp('donify_demo_purge');
+    final path = '${directory.path}${Platform.pathSeparator}donify.sqlite';
+
+    // Minimal v3 schema: only the tables and columns the purge touches.
+    final legacy = await databaseFactoryFfiNoIsolate.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 3,
+        onCreate: (db, version) async {
+          await db.execute('CREATE TABLE users (id TEXT PRIMARY KEY)');
+          await db.execute('CREATE TABLE ngos (id TEXT PRIMARY KEY)');
+          await db.execute('CREATE TABLE ngo_requests (id TEXT PRIMARY KEY)');
+          await db.execute('CREATE TABLE donations (id TEXT PRIMARY KEY)');
+          await db.execute('CREATE TABLE schedules (id TEXT PRIMARY KEY)');
+          await db.execute('CREATE TABLE auto_rules (id TEXT PRIMARY KEY)');
+          await db.execute('CREATE TABLE matches (id TEXT PRIMARY KEY)');
+          await db.execute(
+            'CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT)',
+          );
+          await db.execute(
+            'CREATE TABLE audit_logs (id TEXT PRIMARY KEY, actor_id TEXT, '
+            'entity_id TEXT)',
+          );
+          await db.execute(
+            'CREATE TABLE ngo_category_cooldowns (ngo_id TEXT, category TEXT)',
+          );
+          await db.execute(
+            'CREATE TABLE sync_outbox (id TEXT PRIMARY KEY, entity_id TEXT, '
+            'payload TEXT)',
+          );
+          await db.execute('CREATE TABLE app_meta (key TEXT PRIMARY KEY)');
+          await db.execute(
+            'CREATE TABLE sync_tombstones (entity_type TEXT, entity_id TEXT, '
+            'deleted_at TEXT, PRIMARY KEY (entity_type, entity_id))',
+          );
+        },
+      ),
+    );
+
+    await legacy.insert('users', {'id': 'user-sarah'});
+    await legacy.insert('users', {'id': 'real-user'});
+    await legacy.insert('ngos', {'id': 'ngo-hope'});
+    await legacy.insert('ngos', {'id': 'ngo-real'});
+    await legacy.insert('ngo_requests', {'id': 'req-food'});
+    await legacy.insert('ngo_requests', {'id': 'req-real'});
+    await legacy.insert('donations', {'id': 'don-food-active'});
+    await legacy.insert('schedules', {'id': 'sch-weekly'});
+    await legacy.insert('auto_rules', {'id': 'rule-food'});
+    await legacy.insert('matches', {'id': 'match-seed-food'});
+    await legacy.insert('notifications', {
+      'id': 'notif-welcome-sarah',
+      'user_id': 'user-sarah',
+    });
+    await legacy.insert('audit_logs', {
+      'id': 'audit-demo',
+      'actor_id': 'user-sarah',
+      'entity_id': 'don-food-active',
+    });
+    await legacy.insert('audit_logs', {
+      'id': 'audit-real',
+      'actor_id': 'real-user',
+      'entity_id': 'req-real',
+    });
+    await legacy.insert('ngo_category_cooldowns', {
+      'ngo_id': 'ngo-hope',
+      'category': 'food',
+    });
+    await legacy.insert('sync_outbox', {
+      'id': 'out-demo',
+      'entity_id': 'user-sarah',
+      'payload': '{"id":"user-sarah"}',
+    });
+    await legacy.insert('sync_outbox', {
+      'id': 'out-real',
+      'entity_id': 'real-user',
+      'payload': '{"id":"real-user"}',
+    });
+    await legacy.insert('app_meta', {'key': 'seeded'});
+    await legacy.close();
+
+    final upgraded = await AppDatabase.open(
+      factory: databaseFactoryFfiNoIsolate,
+      path: path,
+      singleInstance: false,
+    );
+
+    try {
+      final users = await upgraded.db.query('users');
+      expect(users.map((row) => row['id']), <Object?>['real-user']);
+      expect(
+        (await upgraded.db.query('ngos')).map((row) => row['id']),
+        <Object?>['ngo-real'],
+      );
+      expect(
+        (await upgraded.db.query('ngo_requests')).map((row) => row['id']),
+        <Object?>['req-real'],
+      );
+      expect(await upgraded.db.query('donations'), isEmpty);
+      expect(await upgraded.db.query('schedules'), isEmpty);
+      expect(await upgraded.db.query('auto_rules'), isEmpty);
+      expect(await upgraded.db.query('matches'), isEmpty);
+      expect(await upgraded.db.query('notifications'), isEmpty);
+      expect(await upgraded.db.query('ngo_category_cooldowns'), isEmpty);
+      expect(await upgraded.db.query('app_meta'), isEmpty);
+
+      final outbox = await upgraded.db.query('sync_outbox');
+      expect(outbox.map((row) => row['id']), <Object?>['out-real']);
+      final audit = await upgraded.db.query('audit_logs');
+      expect(audit.map((row) => row['id']), <Object?>['audit-real']);
+
+      final tombstones = await upgraded.db.query('sync_tombstones');
+      expect(
+        tombstones.map((row) => row['entity_id']),
+        containsAll(<String>['user-sarah', 'ngo-hope', 'req-food']),
       );
     } finally {
       await upgraded.close();

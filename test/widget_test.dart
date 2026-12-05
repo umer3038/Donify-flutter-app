@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support/seeded_database.dart';
+
 // sqflite runs on a background isolate, so every database call has to happen
 // in `tester.runAsync`; otherwise the fake-async test clock never lets the
 // isolate response through and the test hangs until it times out.
@@ -19,7 +21,7 @@ void main() {
     final database = await tester.runAsync(
       // The no-isolate factory keeps database futures on the test's own event
       // loop, which avoids fake-async timers leaking out of the widget tree.
-      () => AppDatabase.openInMemory(factory: databaseFactoryFfiNoIsolate),
+      () => openSeededDatabase(factory: databaseFactoryFfiNoIsolate),
     );
     return database!;
   }
@@ -78,10 +80,11 @@ void main() {
     await pumpApp(tester, database);
 
     expect(find.text('Welcome Back'), findsOneWidget);
-    // The admin account must not be reachable from a one-tap demo shortcut.
-    expect(find.text('Admin'), findsNothing);
-    expect(find.text('Donor'), findsOneWidget);
-    expect(find.text('NGO'), findsOneWidget);
+    // No demo shortcuts ship to users: every account is created through
+    // registration or the first-run administrator setup.
+    expect(find.text('DEMO ACCOUNTS'), findsNothing);
+    expect(find.text('Donor'), findsNothing);
+    expect(find.text('NGO'), findsNothing);
     // No administrator is seeded, so first-run setup is offered.
     await settle(
       tester,
@@ -143,6 +146,7 @@ void main() {
     expect(find.text('Donify Admin'), findsOneWidget);
     expect(find.text('Welcome back, Platform Admin'), findsOneWidget);
     expect(find.text('Key metrics'), findsOneWidget);
+    expect(find.text('Data'), findsOneWidget);
 
     await disposeApp(tester, database);
   });

@@ -8,6 +8,8 @@ import 'package:donify/domain/matching/matching_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support/seeded_database.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
@@ -17,7 +19,7 @@ void main() {
   late NotificationRepository notifications;
 
   setUp(() async {
-    database = await AppDatabase.openInMemory(
+    database = await openSeededDatabase(
       factory: databaseFactoryFfiNoIsolate,
     );
     donations = DonationRepository(database, const MatchingService());

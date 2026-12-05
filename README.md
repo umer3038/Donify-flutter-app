@@ -5,20 +5,14 @@ and platform administrators. Accounts, NGOs, requests, donations, schedules,
 matches, notifications, metrics and the audit trail all live in a local SQLite
 database, so every screen works without a backend.
 
-## Demo accounts
+## First administrator
 
-| Role | Email | Password |
-| --- | --- | --- |
-| Donor | `donor@donify.org` | `pass123` |
-| NGO partner | `hope_ngo@donify.org` | `pass123` |
-
-Donor and NGO appear as one-tap shortcuts on the sign-in screen. **No
-administrator account is seeded and no admin password exists in source.** On a
-fresh install the sign-in screen shows **“Set up administrator”**: enter a name,
-email and password (8+ characters). That account is the only one with admin
-access, it is created once, and later devices are refused if an administrator
-already exists in Firestore. When online, a matching Firebase Auth account is
-created so the administrator can sign in on any device.
+Donify ships without demo accounts or a seeded administrator; no credentials
+live in source. On a fresh install the sign-in screen shows **“Set up
+administrator”**: enter a name, email and password (8+ characters). That account
+is the only one with admin access, it is created once, and later devices are
+refused if an administrator already exists in Firestore. When online, a matching
+Firebase Auth account is created so the administrator can sign in on any device.
 
 The first-run claim is gated by the owner email in `firestore.rules`
 (`isSetupOwner()`, currently `umershakeel.cs@gmail.com`) and requires a verified
@@ -27,14 +21,24 @@ before setting up a different owner. The first attempt sends a Firebase
 verification email; click the link and submit the form again to finish. This
 stops a brand-new or unverified Firebase account from claiming the workspace.
 
-Every seeded account uses the security question **“What city is Donify based
-in?”** with the answer **`accra`** (case-insensitive). Use the “Forgot
-password?” link on the sign-in screen to try the recovery flow.
+After setup the app opens the admin dashboard automatically. Later, sign in with
+the same email and password; the auth gate sends administrators to the admin
+workspace and everyone else to their donor or partner dashboard.
 
-The seed also creates extra donors, a pending NGO application and a second NGO
-so the admin flows have data to review. Seeding is idempotent, only runs on
-first launch, and gives seeded rows a 2025 baseline `updated_at` so a fresh
-install can never overwrite newer data already in Firestore.
+## Where the data is shown
+
+- **Admin dashboard** — Overview (metrics and audit trail), Partners (NGO
+  profiles and requests), Donations, Schedules, Users, and Data (totals for
+  every collection plus the pending upload queue).
+- **Firebase Console** — **Firestore Database → `donify_*` collections** holds
+  the shared copy of every synced record. This is the place to inspect raw
+  documents and fields.
+- **On the device** — SQLite is the offline source of truth. The admin views
+  read this mirror, so they keep working without a connection.
+- A fresh install is empty by design. Data appears as real donors register,
+  partners submit NGO profiles and requests, and donations are posted.
+- Sample data for development is not seeded in release builds. Tests opt into
+  the fixture through `test/support/seeded_database.dart`.
 
 ## What works
 
@@ -79,7 +83,7 @@ lib/
   app/            app shell, auth gate, Riverpod providers
   core/           enums, formatting, PBKDF2 hashing, geo, UI helpers, widgets
   data/
-    db/           AppDatabase (schema v3, migrations, seed, change notifications)
+    db/           AppDatabase (schema v4, migrations, test fixture, notifications)
     repositories/ auth, ngo, donation, notification, schedule, admin
     sync/         Firebase bootstrap, Firestore sync, outbox + RemoteApi seam
   domain/
@@ -145,10 +149,12 @@ talks to the database directly.
 
 ### Schema migrations
 
-`AppDatabase.schemaVersion` is **3**. Version 1 and 2 databases are upgraded in
+`AppDatabase.schemaVersion` is **4**. Version 1–3 databases are upgraded in
 place: security columns, Firebase UIDs, match/notification timestamps, NGO
-category cooldowns and sync tombstones are added. Existing accounts, donations
-and notifications are preserved.
+category cooldowns and sync tombstones are added. Version 4 removes the demo
+workspace that older releases seeded (identified by stable demo ids) and writes
+tombstones so it cannot be restored by sync. Real accounts, donations and
+notifications created after the upgrade are preserved.
 
 ## Running
 
@@ -220,10 +226,11 @@ is **not** promised; that needs platform background scheduling and a backend.
 
 ## Tests
 
-- `test/widget_test.dart` — donor, NGO and admin sign-in, invalid credentials and
-  session persistence against an in-memory database.
-- `test/auth_test.dart` — demo credentials, lockout, password change, recovery,
-  admin reset, NGO registration and duplicate email rejection.
+- `test/widget_test.dart` — donor, NGO and admin sign-in, invalid credentials,
+  no demo shortcuts and session persistence against an in-memory database.
+- `test/auth_test.dart` — account sign-in, lockout, password change, recovery,
+  admin reset, NGO registration, duplicate email rejection and a clean
+  production start.
 - `test/lifecycle_test.dart` — handoff expiry/release, drop-off, receipt,
   completion, cancellation, match acceptance and notification read state.
 - `test/migration_test.dart` — v1 → v3 schema migration without losing accounts.
@@ -242,11 +249,9 @@ is **not** promised; that needs platform background scheduling and a backend.
 
 The project `donify-c35ab` is wired in and was exercised end to end:
 
-- First-run seed rows are queued and uploaded, so Firestore holds users, NGOs,
-  requests, donations, schedules, rules, matches, notifications and audit
-  entries (6 users, 4 NGOs, 7 requests, 4 donations, 2 schedules, 2 rules).
-  The legacy seeded administrator was removed from both `seed.dart` and the
-  live project, so admin credentials no longer exist in source or Firestore.
+- The demo accounts and demo workspace were removed from both the app and the
+  live project. A fresh Firestore workspace starts empty; the first
+  administrator is created through the sign-in screen.
 - Download path verified by editing a request title in Firestore: the open app
   updated the donor feed within seconds through the snapshot listener.
 - Synced user documents contain profile fields only — no password hash, salt,
@@ -288,9 +293,8 @@ debug signing key.
   device that is offline while provisioning can still create a local admin that
   will not sync. For a public deployment, provision once from a trusted device
   while online.
-- **Legacy demo accounts use public passwords.** `donor@donify.org` and
-  `hope_ngo@donify.org` (password `pass123`) are seeded for evaluation. Remove
-  or change them before exposing real data.
+- **No demo accounts ship in release builds.** A fresh install is empty; use
+  the first-run administrator setup, then register real donors and partners.
 - **Notifications are in-app only.** There is no push/FCM delivery, so nothing
   arrives while the app is closed.
 - **Background work stops with the app.** Sync and the automation scheduler run

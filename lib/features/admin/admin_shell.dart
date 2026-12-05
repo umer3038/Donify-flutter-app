@@ -8,6 +8,7 @@ import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
 import '../auth/change_password_dialog.dart';
 import '../notifications/notifications_screen.dart';
+import 'admin_data_screen.dart';
 import 'admin_donations_screen.dart';
 import 'admin_ngos_screen.dart';
 import 'admin_overview_screen.dart';
@@ -34,6 +35,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     'Donations',
     'Schedules',
     'Users',
+    'Data',
   ];
 
   static const _icons = [
@@ -42,6 +44,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     Icons.volunteer_activism_outlined,
     Icons.event_repeat_outlined,
     Icons.people_outline,
+    Icons.storage_outlined,
   ];
 
   Future<void> _logout() async {
@@ -60,6 +63,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       AdminDonationsScreen(user: widget.user),
       AdminSchedulesScreen(user: widget.user),
       AdminUsersScreen(user: widget.user),
+      AdminDataScreen(user: widget.user),
     ];
 
     return Scaffold(

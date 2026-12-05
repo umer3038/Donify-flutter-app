@@ -9,6 +9,8 @@ import 'package:donify/domain/matching/matching_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'support/seeded_database.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -20,7 +22,7 @@ void main() {
   late AutomationEngine engine;
 
   setUp(() async {
-    database = await AppDatabase.openInMemory(factory: databaseFactoryFfi);
+    database = await openSeededDatabase(factory: databaseFactoryFfi);
     const matching = MatchingService();
     donations = DonationRepository(database, matching);
     schedules = ScheduleRepository(database);
