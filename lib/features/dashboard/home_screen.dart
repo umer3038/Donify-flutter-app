@@ -62,9 +62,11 @@ class _DonorHome extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final donations = ref.watch(donorDonationsProvider(user.id)).asData?.value ?? const <DonationView>[];
+    final donationsAsync = ref.watch(donorDonationsProvider(user.id));
+    final donations = donationsAsync.asData?.value ?? const <DonationView>[];
     final schedules = ref.watch(donorSchedulesProvider(user.id)).asData?.value ?? const <DonationSchedule>[];
-    final requests = ref.watch(openRequestsProvider).asData?.value ?? const [];
+    final requestsAsync = ref.watch(openRequestsProvider);
+    final requests = requestsAsync.asData?.value ?? const [];
     final ngosAsync = ref.watch(verifiedNgosProvider);
     final ngos = ngosAsync.asData?.value ?? const [];
 
@@ -165,7 +167,9 @@ class _DonorHome extends ConsumerWidget {
             onAction: onOpenHistory,
           ),
           const SizedBox(height: 10),
-          if (activeDonation != null)
+          if (donationsAsync.isLoading && !donationsAsync.hasValue)
+            const SkeletonCard()
+          else if (activeDonation != null)
             DonationTile(
               view: activeDonation,
               onTap: () => _openDonationDetail(
@@ -197,7 +201,9 @@ class _DonorHome extends ConsumerWidget {
             style: TextStyle(color: context.palette.textLight, fontSize: 11),
           ),
           const SizedBox(height: 10),
-          if (requests.isEmpty)
+          if (requestsAsync.isLoading && !requestsAsync.hasValue)
+            const SkeletonCard()
+          else if (requests.isEmpty)
             AppCard(
               child: EmptyState(
                 icon: Icons.handshake_outlined,
