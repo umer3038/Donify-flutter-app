@@ -210,10 +210,6 @@ final auditLogsProvider = StreamProvider<List<AuditEntry>>(
   (ref) => ref.watch(adminRepositoryProvider).watchAudit(),
 );
 
-final adminCollectionCountsProvider = StreamProvider<Map<String, int>>(
-  (ref) => ref.watch(adminRepositoryProvider).watchCollectionCounts(),
-);
-
 final pendingSyncCountProvider = StreamProvider<int>(
   (ref) => ref.watch(syncServiceProvider).watchPendingCount(),
 );

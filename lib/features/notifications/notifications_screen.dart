@@ -155,13 +155,13 @@ class _NotificationTile extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         leading: CircleAvatar(
           backgroundColor: notification.isRead
-              ? const Color(0xFFECEFF1)
-              : AppColors.primarySoft,
+              ? context.palette.surfaceAlt
+              : context.palette.primarySoft,
           child: Icon(
             _iconFor(notification.kind),
             color: notification.isRead
-                ? AppColors.textLight
-                : AppColors.primary,
+                ? context.palette.textLight
+                : context.palette.primary,
           ),
         ),
         title: Row(
@@ -181,8 +181,8 @@ class _NotificationTile extends StatelessWidget {
               Container(
                 width: 8,
                 height: 8,
-                decoration: const BoxDecoration(
-                  color: AppColors.primary,
+                decoration: BoxDecoration(
+                  color: context.palette.primary,
                   shape: BoxShape.circle,
                 ),
               ),

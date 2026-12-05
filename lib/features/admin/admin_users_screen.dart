@@ -38,10 +38,10 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
         children: [
           for (final option in UserRole.values)
             ListTile(
-              leading: Icon(iconForRole(option), color: AppColors.primary),
+              leading: Icon(iconForRole(option), color: context.palette.primary),
               title: Text(option.label),
               trailing: account.role == option
-                  ? const Icon(Icons.check, color: AppColors.primary)
+                  ? Icon(Icons.check, color: context.palette.primary)
                   : null,
               onTap: () => Navigator.pop(context, option),
             ),
@@ -64,14 +64,14 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
           children: [
             for (final ngo in ngos)
               ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.business_outlined,
-                  color: AppColors.primary,
+                  color: context.palette.primary,
                 ),
                 title: Text(ngo.name),
                 subtitle: Text(ngo.causeCategory.label),
                 trailing: account.ngoId == ngo.id
-                    ? const Icon(Icons.check, color: AppColors.primary)
+                    ? Icon(Icons.check, color: context.palette.primary)
                     : null,
                 onTap: () => Navigator.pop(context, ngo.id),
               ),
@@ -190,9 +190,9 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
               const SizedBox(height: 14),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding: EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppColors.primarySoft,
+                  color: context.palette.primarySoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: SelectableText(
@@ -277,7 +277,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
         Text(
           '${users.length} accounts · '
           '${users.where((account) => account.status == AccountStatus.suspended).length} suspended',
-          style: const TextStyle(color: AppColors.textLight, fontSize: 12),
+          style: TextStyle(color: context.palette.textLight, fontSize: 12),
         ),
         const SizedBox(height: 12),
         if (visible.isEmpty)
@@ -336,11 +336,11 @@ class _UserCard extends StatelessWidget {
             children: [
               CircleAvatar(
                 backgroundColor: suspended
-                    ? const Color(0xFFECEFF1)
-                    : AppColors.primarySoft,
+                    ? context.palette.surfaceAlt
+                    : context.palette.primarySoft,
                 child: Icon(
                   iconForRole(account.role),
-                  color: suspended ? AppColors.textLight : AppColors.primary,
+                  color: suspended ? context.palette.textLight : context.palette.primary,
                   size: 20,
                 ),
               ),
@@ -363,11 +363,11 @@ class _UserCard extends StatelessWidget {
                         ),
                         if (isSelf) ...[
                           const SizedBox(width: 6),
-                          const Text(
+                          Text(
                             '(you)',
                             style: TextStyle(
                               fontSize: 10,
-                              color: AppColors.textLight,
+                              color: context.palette.textLight,
                             ),
                           ),
                         ],
@@ -376,9 +376,9 @@ class _UserCard extends StatelessWidget {
                     Text(
                       account.email,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -386,17 +386,17 @@ class _UserCard extends StatelessWidget {
                       '${account.role.label}'
                       '${ngo == null ? '' : ' · ${ngo!.name}'}'
                       '${account.role == UserRole.donor ? ' · $donationCount donations' : ''}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       'Joined ${formatDate(account.createdAt)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 9,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                   ],
@@ -405,11 +405,11 @@ class _UserCard extends StatelessWidget {
               StatusPill(
                 label: account.status.label,
                 color: suspended
-                    ? const Color(0xFFC62828)
-                    : AppColors.primary,
+                    ? context.palette.danger
+                    : context.palette.primary,
                 background: suspended
-                    ? const Color(0xFFFFEBEE)
-                    : AppColors.primarySoft,
+                    ? context.palette.dangerSoft
+                    : context.palette.primarySoft,
               ),
               PopupMenuButton<String>(
                 tooltip: 'User actions',

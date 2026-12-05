@@ -20,15 +20,18 @@ class MatchCard extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? action;
 
-  Color get _scoreColor {
-    if (match.score >= 0.8) return AppColors.primary;
-    if (match.score >= 0.6) return AppColors.amberText;
-    return AppColors.textLight;
+  Color _scoreColor(BuildContext context) {
+    final p = context.palette;
+    if (match.score >= 0.8) return p.primary;
+    if (match.score >= 0.6) return p.amberText;
+    return p.textLight;
   }
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     final request = match.request;
+    final scoreColor = _scoreColor(context);
     return AppCard(
       child: InkWell(
         onTap: onTap,
@@ -38,7 +41,7 @@ class MatchCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: selected ? AppColors.primary : Colors.transparent,
+              color: selected ? palette.primary : Colors.transparent,
               width: 1.5,
             ),
           ),
@@ -49,10 +52,13 @@ class MatchCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   CircleAvatar(
-                    backgroundColor: backgroundForUrgency(request.urgency),
+                    backgroundColor: backgroundForUrgency(
+                      context,
+                      request.urgency,
+                    ),
                     child: Icon(
                       iconForCategory(request.category),
-                      color: colorForUrgency(request.urgency),
+                      color: colorForUrgency(context, request.urgency),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -72,10 +78,10 @@ class MatchCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(
+                            Icon(
                               Icons.verified,
                               size: 14,
-                              color: AppColors.primary,
+                              color: palette.primary,
                             ),
                           ],
                         ),
@@ -84,8 +90,8 @@ class MatchCard extends StatelessWidget {
                           request.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textLight,
+                          style: TextStyle(
+                            color: palette.textLight,
                             fontSize: 12,
                           ),
                         ),
@@ -99,7 +105,7 @@ class MatchCard extends StatelessWidget {
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
-                      color: _scoreColor.withValues(alpha: 0.1),
+                      color: scoreColor.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
@@ -108,7 +114,7 @@ class MatchCard extends StatelessWidget {
                           '${match.scorePercent}%',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
-                            color: _scoreColor,
+                            color: scoreColor,
                             fontSize: 14,
                           ),
                         ),
@@ -116,7 +122,7 @@ class MatchCard extends StatelessWidget {
                           'match',
                           style: TextStyle(
                             fontSize: 8,
-                            color: _scoreColor,
+                            color: scoreColor,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -132,8 +138,8 @@ class MatchCard extends StatelessWidget {
                 children: [
                   StatusPill(
                     label: request.urgency.label,
-                    color: colorForUrgency(request.urgency),
-                    background: backgroundForUrgency(request.urgency),
+                    color: colorForUrgency(context, request.urgency),
+                    background: backgroundForUrgency(context, request.urgency),
                   ),
                   for (final reason in match.reasons.take(3))
                     Container(
@@ -142,23 +148,23 @@ class MatchCard extends StatelessWidget {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.bg,
+                        color: palette.surfaceAlt,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
                         reason,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 9,
-                          color: AppColors.textDark,
+                          color: palette.textDark,
                         ),
                       ),
                     ),
                   if (request.neededBy != null)
                     Text(
                       'Needed ${formatRelative(request.neededBy)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 9,
-                        color: AppColors.textLight,
+                        color: palette.textLight,
                       ),
                     ),
                 ],

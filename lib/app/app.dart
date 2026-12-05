@@ -7,6 +7,8 @@ import '../data/sync/sync_service.dart';
 import '../styles/app_styles.dart';
 import 'auth_gate.dart';
 import 'providers.dart';
+import 'splash_screen.dart';
+import 'theme_controller.dart';
 
 class DonifyApp extends ConsumerStatefulWidget {
   const DonifyApp({super.key});
@@ -18,7 +20,9 @@ class DonifyApp extends ConsumerStatefulWidget {
 class _DonifyAppState extends ConsumerState<DonifyApp>
     with WidgetsBindingObserver {
   Timer? _automationTimer;
+  Timer? _splashTimer;
   SyncService? _sync;
+  bool _showSplash = true;
 
   @override
   void initState() {
@@ -30,6 +34,10 @@ class _DonifyAppState extends ConsumerState<DonifyApp>
       const Duration(minutes: 1),
       (_) => _runAutomation(),
     );
+    // Keep the branded splash on screen for a calm, consistent 2.5 seconds.
+    _splashTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) setState(() => _showSplash = false);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _runAutomation();
       _startSync();
@@ -39,6 +47,7 @@ class _DonifyAppState extends ConsumerState<DonifyApp>
   @override
   void dispose() {
     _automationTimer?.cancel();
+    _splashTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sync?.stop());
     super.dispose();
@@ -74,42 +83,16 @@ class _DonifyAppState extends ConsumerState<DonifyApp>
 
   @override
   Widget build(BuildContext context) {
+    final mode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
     return MaterialApp(
       title: 'Donify',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: AppColors.bg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: AppColors.primary,
-          primary: AppColors.primary,
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: AppColors.bg,
-          surfaceTintColor: Colors.transparent,
-          elevation: 0,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: AppColors.surface,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: AppColors.formBorder),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: AppColors.formBorder),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(
-              color: AppColors.primary,
-              width: 1.5,
-            ),
-          ),
-        ),
-      ),
-      home: const AuthGate(),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: mode,
+      themeAnimationDuration: const Duration(milliseconds: 320),
+      themeAnimationCurve: Curves.easeOutCubic,
+      home: _showSplash ? const SplashScreen() : const AuthGate(),
     );
   }
 }

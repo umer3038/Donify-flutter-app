@@ -115,22 +115,22 @@ class _RequestDonationScreenState
         padding: const EdgeInsets.all(18),
         children: [
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.amber,
+              color: context.palette.amber,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.amberBorder),
+              border: Border.all(color: context.palette.amberBorder),
             ),
-            child: const Row(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.timer_outlined, color: AppColors.amberText),
+                Icon(Icons.timer_outlined, color: context.palette.amberText),
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'Urgent requests are matched first. Donors see your request with clear reasons when their item fits.',
                     style: TextStyle(
-                      color: AppColors.amberText,
+                      color: context.palette.amberText,
                       fontSize: 13,
                       height: 1.4,
                     ),
@@ -163,19 +163,19 @@ class _RequestDonationScreenState
           if (categoryCooldown != null) ...[
             const SizedBox(height: 10),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.amber,
+                color: context.palette.amber,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.amberBorder),
+                border: Border.all(color: context.palette.amberBorder),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.hourglass_bottom,
                     size: 18,
-                    color: AppColors.amberText,
+                    color: context.palette.amberText,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -184,10 +184,10 @@ class _RequestDonationScreenState
                       '${formatTime(categoryCooldown.expiresAt)} after your '
                       'last completed request. Choose another category or '
                       'come back later.',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         height: 1.4,
-                        color: AppColors.amberText,
+                        color: context.palette.amberText,
                       ),
                     ),
                   ),
@@ -261,11 +261,11 @@ class _RequestDonationScreenState
             child: ElevatedButton.icon(
               onPressed: _saving || categoryCooldown != null ? null : _submit,
               icon: _saving
-                  ? const SizedBox(
+                  ? SizedBox(
                       height: 18,
                       width: 18,
                       child: CircularProgressIndicator(
-                        color: Colors.white,
+                        color: context.scheme.onPrimary,
                         strokeWidth: 2,
                       ),
                     )

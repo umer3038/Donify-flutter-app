@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme_controller.dart';
 import '../../core/app_exception.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../domain/models/user.dart';
@@ -81,6 +82,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     final pages = _isNgo
         ? <Widget>[
             HomeScreen(
@@ -114,45 +116,87 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ? const [
             Icons.explore_outlined,
             Icons.handshake_outlined,
-            Icons.history,
+            Icons.history_outlined,
             Icons.insights_outlined,
           ]
         : const [
             Icons.explore_outlined,
             Icons.handshake_outlined,
             Icons.event_repeat_outlined,
-            Icons.history,
+            Icons.history_outlined,
             Icons.insights_outlined,
+          ];
+
+    final selectedIcons = _isNgo
+        ? const [
+            Icons.explore_rounded,
+            Icons.handshake_rounded,
+            Icons.history_rounded,
+            Icons.insights_rounded,
+          ]
+        : const [
+            Icons.explore_rounded,
+            Icons.handshake_rounded,
+            Icons.event_repeat_rounded,
+            Icons.history_rounded,
+            Icons.insights_rounded,
           ];
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Donify',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Center(
-              child: Text(
-                _isNgo ? 'NGO' : 'Donor',
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
+        titleSpacing: 20,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [palette.primary, palette.primaryDark],
                 ),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.volunteer_activism_rounded,
+                size: 18,
+                color: palette.isDark ? const Color(0xFF06281A) : Colors.white,
               ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Donify',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+                Text(
+                  _isNgo ? 'NGO partner' : 'Donor',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: palette.textLight,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
           NotificationBell(user: widget.user),
           PopupMenuButton<String>(
             tooltip: 'Account',
             onSelected: (value) async {
-              if (value == 'password') {
-                await showChangePasswordDialog(context, user: widget.user);
-              } else if (value == 'logout') {
-                await _logout();
+              switch (value) {
+                case 'password':
+                  await showChangePasswordDialog(context, user: widget.user);
+                case 'appearance':
+                  await showAppearanceSheet(context, ref);
+                case 'logout':
+                  await _logout();
               }
             },
             itemBuilder: (context) => [
@@ -163,26 +207,52 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   children: [
                     Text(
                       widget.user.name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 13,
+                        color: palette.textDark,
                       ),
                     ),
                     Text(
                       widget.user.email,
-                      style: const TextStyle(fontSize: 11),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: palette.textLight,
+                      ),
                     ),
                   ],
                 ),
               ),
               const PopupMenuDivider(),
               const PopupMenuItem(
+                value: 'appearance',
+                child: Row(
+                  children: [
+                    Icon(Icons.palette_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('Appearance'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
                 value: 'password',
-                child: Text('Change password'),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, size: 18),
+                    SizedBox(width: 10),
+                    Text('Change password'),
+                  ],
+                ),
               ),
               const PopupMenuItem(
                 value: 'logout',
-                child: Text('Log out'),
+                child: Row(
+                  children: [
+                    Icon(Icons.logout_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Log out'),
+                  ],
+                ),
               ),
             ],
           ),
@@ -190,7 +260,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ],
       ),
       body: SafeArea(
-        child: IndexedStack(index: _selectedIndex, children: pages),
+        child: AnimatedTabBody(
+          index: _selectedIndex,
+          child: IndexedStack(index: _selectedIndex, children: pages),
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
@@ -200,6 +273,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           for (var index = 0; index < labels.length; index++)
             NavigationDestination(
               icon: Icon(icons[index]),
+              selectedIcon: Icon(selectedIcons[index]),
               label: labels[index],
             ),
         ],
@@ -207,16 +281,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       floatingActionButton: _isNgo
           ? FloatingActionButton.extended(
               onPressed: _openRequest,
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add),
+              backgroundColor: palette.primary,
+              foregroundColor: palette.isDark
+                  ? const Color(0xFF06281A)
+                  : Colors.white,
+              icon: const Icon(Icons.add_rounded),
               label: const Text('Request support'),
             )
           : FloatingActionButton.extended(
               onPressed: _openDonation,
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add),
+              backgroundColor: palette.primary,
+              foregroundColor: palette.isDark
+                  ? const Color(0xFF06281A)
+                  : Colors.white,
+              icon: const Icon(Icons.add_rounded),
               label: const Text('Donate'),
             ),
     );

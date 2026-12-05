@@ -126,38 +126,6 @@ class AdminRepository {
     return (rows.first['count'] as num?)?.toInt() ?? 0;
   }
 
-  // ------------------------------------------------------------- Data summary
-  /// Counts for every synced collection plus the pending upload queue.
-  ///
-  /// The admin data screen uses this to show at a glance that the local mirror
-  /// and the shared backend contain the same workspace.
-  Stream<Map<String, int>> watchCollectionCounts() =>
-      _db.watch(collectionCounts);
-
-  Future<Map<String, int>> collectionCounts() async {
-    const tables = <String>[
-      'users',
-      'ngos',
-      'ngo_requests',
-      'donations',
-      'schedules',
-      'auto_rules',
-      'matches',
-      'notifications',
-      'audit_logs',
-      'ngo_category_cooldowns',
-    ];
-    final counts = <String, int>{};
-    for (final table in tables) {
-      counts[table] = await _count(table);
-    }
-    counts['sync_outbox'] = await _count(
-      'sync_outbox',
-      where: 'synced_at IS NULL',
-    );
-    return counts;
-  }
-
   // ------------------------------------------------------------------ Users
   Stream<List<AppUser>> watchUsers() => _db.watch(listUsers);
 

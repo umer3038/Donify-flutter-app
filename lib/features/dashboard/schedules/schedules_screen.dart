@@ -157,8 +157,8 @@ class SchedulesScreen extends ConsumerWidget {
                   const SizedBox(height: 4),
                   Text(
                     '$active active · ${schedules.length} total',
-                    style: const TextStyle(
-                      color: AppColors.textLight,
+                    style: TextStyle(
+                      color: context.palette.textLight,
                       fontSize: 12,
                     ),
                   ),
@@ -178,9 +178,9 @@ class SchedulesScreen extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Automation runs when Donify opens, resumes, and every minute while active.',
-          style: TextStyle(color: AppColors.textLight, fontSize: 11),
+          style: TextStyle(color: context.palette.textLight, fontSize: 11),
         ),
         const SizedBox(height: 16),
         if (schedules.isEmpty)
@@ -211,9 +211,9 @@ class SchedulesScreen extends ConsumerWidget {
           onAction: () => _editRule(context, ref),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'When a matching urgent request appears, Donify queues a donation for you.',
-          style: TextStyle(color: AppColors.textLight, fontSize: 11),
+          style: TextStyle(color: context.palette.textLight, fontSize: 11),
         ),
         const SizedBox(height: 10),
         if (rules.isEmpty)
@@ -276,18 +276,18 @@ class _ScheduleCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
-  Color get _statusColor => switch (schedule.status) {
-    ScheduleStatus.active => AppColors.primary,
-    ScheduleStatus.paused => AppColors.amberText,
-    ScheduleStatus.completed => AppColors.textLight,
-    ScheduleStatus.cancelled => const Color(0xFFC62828),
+  Color _statusColor(BuildContext context) => switch (schedule.status) {
+    ScheduleStatus.active => context.palette.primary,
+    ScheduleStatus.paused => context.palette.amberText,
+    ScheduleStatus.completed => context.palette.textLight,
+    ScheduleStatus.cancelled => context.palette.danger,
   };
 
-  Color get _statusBackground => switch (schedule.status) {
-    ScheduleStatus.active => AppColors.primarySoft,
-    ScheduleStatus.paused => AppColors.amber,
-    ScheduleStatus.completed => const Color(0xFFECEFF1),
-    ScheduleStatus.cancelled => const Color(0xFFFFEBEE),
+  Color _statusBackground(BuildContext context) => switch (schedule.status) {
+    ScheduleStatus.active => context.palette.primarySoft,
+    ScheduleStatus.paused => context.palette.amber,
+    ScheduleStatus.completed => context.palette.surfaceAlt,
+    ScheduleStatus.cancelled => context.palette.dangerSoft,
   };
 
   @override
@@ -296,7 +296,7 @@ class _ScheduleCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -304,10 +304,10 @@ class _ScheduleCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   CircleAvatar(
-                    backgroundColor: AppColors.primarySoft,
+                    backgroundColor: context.palette.primarySoft,
                     child: Icon(
                       iconForCategory(schedule.category),
-                      color: AppColors.primary,
+                      color: context.palette.primary,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -326,9 +326,9 @@ class _ScheduleCard extends StatelessWidget {
                         Text(
                           '${quantityLabel(schedule.quantity, schedule.unit)} · '
                           '${schedule.category.label}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: AppColors.textLight,
+                            color: context.palette.textLight,
                           ),
                         ),
                       ],
@@ -336,8 +336,8 @@ class _ScheduleCard extends StatelessWidget {
                   ),
                   StatusPill(
                     label: schedule.status.label,
-                    color: _statusColor,
-                    background: _statusBackground,
+                    color: _statusColor(context),
+                    background: _statusBackground(context),
                   ),
                   PopupMenuButton<String>(
                     tooltip: 'Schedule actions',
@@ -365,18 +365,18 @@ class _ScheduleCard extends StatelessWidget {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.repeat,
                     size: 15,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       describeSchedule(schedule),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppColors.textDark,
+                        color: context.palette.textDark,
                       ),
                     ),
                   ),
@@ -385,10 +385,10 @@ class _ScheduleCard extends StatelessWidget {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.schedule,
                     size: 15,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -397,9 +397,9 @@ class _ScheduleCard extends StatelessWidget {
                           ? 'Next run ${formatDateTime(schedule.nextRunAt)}'
                           : 'Paused'
                                 '${schedule.lastRunAt == null ? '' : ' · last run ${formatDate(schedule.lastRunAt)}'}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                   ),
@@ -464,14 +464,14 @@ class _MiniTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
     decoration: BoxDecoration(
-      color: AppColors.bg,
+      color: context.palette.bg,
       borderRadius: BorderRadius.circular(20),
     ),
     child: Text(
       label,
-      style: const TextStyle(fontSize: 9, color: AppColors.textDark),
+      style: TextStyle(fontSize: 9, color: context.palette.textDark),
     ),
   );
 }
@@ -495,18 +495,18 @@ class _AutoRuleCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: AppCard(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          padding: EdgeInsets.fromLTRB(14, 10, 6, 10),
           child: Row(
             children: [
               CircleAvatar(
                 backgroundColor: rule.enabled
-                    ? AppColors.primarySoft
-                    : const Color(0xFFECEFF1),
+                    ? context.palette.primarySoft
+                    : context.palette.surfaceAlt,
                 child: Icon(
                   Icons.auto_awesome,
                   color: rule.enabled
-                      ? AppColors.primary
-                      : AppColors.textLight,
+                      ? context.palette.primary
+                      : context.palette.textLight,
                   size: 20,
                 ),
               ),
@@ -526,17 +526,17 @@ class _AutoRuleCard extends StatelessWidget {
                     Text(
                       '${rule.category.label} · ${rule.minUrgency.label}+ urgency · '
                       'within ${rule.maxDistanceKm.round()} km',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '${rule.monthCount} of ${rule.monthlyLimit} used this month',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                   ],
@@ -689,9 +689,9 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
               ],
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'Donify queues a donation when an open request fits the rule.',
-              style: TextStyle(color: AppColors.textLight, fontSize: 11),
+              style: TextStyle(color: context.palette.textLight, fontSize: 11),
             ),
             const SizedBox(height: 18),
             TextField(
@@ -785,11 +785,11 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
               child: ElevatedButton(
                 onPressed: _saving ? null : _save,
                 child: _saving
-                    ? const SizedBox(
+                    ? SizedBox(
                         height: 18,
                         width: 18,
                         child: CircularProgressIndicator(
-                          color: Colors.white,
+                          color: context.scheme.onPrimary,
                           strokeWidth: 2,
                         ),
                       )

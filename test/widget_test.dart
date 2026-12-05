@@ -51,7 +51,7 @@ void main() {
     await settle(
       tester,
       () =>
-          find.text('Welcome Back').evaluate().isNotEmpty ||
+          find.text('Welcome back').evaluate().isNotEmpty ||
           find.text('Donify Admin').evaluate().isNotEmpty,
     );
   }
@@ -63,7 +63,7 @@ void main() {
   ) async {
     await tester.enterText(find.byType(TextFormField).at(0), email);
     await tester.enterText(find.byType(TextFormField).at(1), password);
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Sign In'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Sign in'));
     await tester.pump();
   }
 
@@ -79,7 +79,7 @@ void main() {
     final database = await openDatabase(tester);
     await pumpApp(tester, database);
 
-    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Welcome back'), findsOneWidget);
     // No demo shortcuts ship to users: every account is created through
     // registration or the first-run administrator setup.
     expect(find.text('DEMO ACCOUNTS'), findsNothing);
@@ -146,7 +146,7 @@ void main() {
     expect(find.text('Donify Admin'), findsOneWidget);
     expect(find.text('Welcome back, Platform Admin'), findsOneWidget);
     expect(find.text('Key metrics'), findsOneWidget);
-    expect(find.text('Data'), findsOneWidget);
+    expect(find.text('Data'), findsNothing);
 
     await disposeApp(tester, database);
   });
@@ -161,7 +161,7 @@ void main() {
       () => find.text('Invalid email or password.').evaluate().isNotEmpty,
     );
 
-    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Welcome back'), findsOneWidget);
     expect(find.text('Invalid email or password.'), findsOneWidget);
 
     await disposeApp(tester, database);
@@ -176,6 +176,8 @@ void main() {
       tester,
       () => find.text('Hello, Sarah 👋').evaluate().isNotEmpty,
     );
+    // Let the login → dashboard transition finish before rebuilding.
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Hello, Sarah 👋'), findsOneWidget);
 
     // Rebuild the app with the same database: the stored session should win.
@@ -191,7 +193,7 @@ void main() {
     );
 
     expect(find.text('Hello, Sarah 👋'), findsOneWidget);
-    expect(find.text('Welcome Back'), findsNothing);
+    expect(find.text('Welcome back'), findsNothing);
 
     await disposeApp(tester, database);
   });

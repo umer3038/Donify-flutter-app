@@ -114,7 +114,7 @@ class AdminSchedulesScreen extends ConsumerWidget {
       children: [
         Text(
           '$active active · ${schedules.length} schedules platform-wide',
-          style: const TextStyle(color: AppColors.textLight, fontSize: 12),
+          style: TextStyle(color: context.palette.textLight, fontSize: 12),
         ),
         const SizedBox(height: 12),
         if (schedules.isEmpty)
@@ -158,18 +158,18 @@ class _AdminScheduleCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
-  Color get _statusColor => switch (schedule.status) {
-    ScheduleStatus.active => AppColors.primary,
-    ScheduleStatus.paused => AppColors.amberText,
-    ScheduleStatus.completed => AppColors.textLight,
-    ScheduleStatus.cancelled => const Color(0xFFC62828),
+  Color _statusColor(BuildContext context) => switch (schedule.status) {
+    ScheduleStatus.active => context.palette.primary,
+    ScheduleStatus.paused => context.palette.amberText,
+    ScheduleStatus.completed => context.palette.textLight,
+    ScheduleStatus.cancelled => context.palette.danger,
   };
 
-  Color get _statusBackground => switch (schedule.status) {
-    ScheduleStatus.active => AppColors.primarySoft,
-    ScheduleStatus.paused => AppColors.amber,
-    ScheduleStatus.completed => const Color(0xFFECEFF1),
-    ScheduleStatus.cancelled => const Color(0xFFFFEBEE),
+  Color _statusBackground(BuildContext context) => switch (schedule.status) {
+    ScheduleStatus.active => context.palette.primarySoft,
+    ScheduleStatus.paused => context.palette.amber,
+    ScheduleStatus.completed => context.palette.surfaceAlt,
+    ScheduleStatus.cancelled => context.palette.dangerSoft,
   };
 
   @override
@@ -178,14 +178,14 @@ class _AdminScheduleCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: AppCard(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          padding: EdgeInsets.fromLTRB(14, 12, 6, 12),
           child: Row(
             children: [
               CircleAvatar(
-                backgroundColor: AppColors.primarySoft,
+                backgroundColor: context.palette.primarySoft,
                 child: Icon(
                   iconForCategory(schedule.category),
-                  color: AppColors.primary,
+                  color: context.palette.primary,
                 ),
               ),
               const SizedBox(width: 12),
@@ -204,17 +204,17 @@ class _AdminScheduleCard extends StatelessWidget {
                     Text(
                       '$donorName · '
                       '${quantityLabel(schedule.quantity, schedule.unit)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       describeSchedule(schedule),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 10,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -224,7 +224,7 @@ class _AdminScheduleCard extends StatelessWidget {
                           : 'Paused',
                       style: TextStyle(
                         fontSize: 10,
-                        color: _statusColor,
+                        color: _statusColor(context),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -233,8 +233,8 @@ class _AdminScheduleCard extends StatelessWidget {
               ),
               StatusPill(
                 label: schedule.status.label,
-                color: _statusColor,
-                background: _statusBackground,
+                color: _statusColor(context),
+                background: _statusBackground(context),
               ),
               PopupMenuButton<String>(
                 tooltip: 'Schedule actions',

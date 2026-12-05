@@ -133,10 +133,10 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Enter the email you registered with. If a security question was '
               'set, you can choose a new password right away.',
-              style: TextStyle(color: AppColors.textLight, height: 1.4),
+              style: TextStyle(color: context.palette.textLight, height: 1.4),
             ),
             const SizedBox(height: 22),
             const FieldLabel(text: 'Email address'),
@@ -159,12 +159,12 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
                 child: FilledButton(
                   onPressed: _busy ? null : _findQuestion,
                   child: _busy
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 20,
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Colors.white,
+                            color: context.scheme.onPrimary,
                           ),
                         )
                       : const Text('Find my security question'),
@@ -174,9 +174,9 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
             if (_question != null) ...[
               const SizedBox(height: 20),
               Container(
-                padding: const EdgeInsets.all(14),
+                padding: EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.primarySoft,
+                  color: context.palette.primarySoft,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
@@ -234,12 +234,12 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
                 child: FilledButton(
                   onPressed: _busy ? null : _reset,
                   child: _busy
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 20,
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Colors.white,
+                            color: context.scheme.onPrimary,
                           ),
                         )
                       : const Text('Reset password'),

@@ -147,8 +147,8 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
                     Text(
                       '$itemCount items still needed across '
                       '${requests.where((view) => view.request.isOpen).length} open requests',
-                      style: const TextStyle(
-                        color: AppColors.textLight,
+                      style: TextStyle(
+                        color: context.palette.textLight,
                         fontSize: 12,
                       ),
                     ),
@@ -165,9 +165,9 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
           if (!canPublish) ...[
             const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppColors.amber,
+                color: context.palette.amber,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -176,7 +176,7 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
                     active
                         ? Icons.pending_actions
                         : Icons.pause_circle_outline,
-                    color: AppColors.amberText,
+                    color: context.palette.amberText,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -200,9 +200,9 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
           if (cooldowns.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppColors.primarySoft,
+                color: context.palette.primarySoft,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Column(
@@ -210,18 +210,18 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
                 children: [
                   Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.hourglass_bottom,
                         size: 18,
-                        color: AppColors.primary,
+                        color: context.palette.primary,
                       ),
-                      const SizedBox(width: 8),
+                      SizedBox(width: 8),
                       Text(
                         'Category cooldown',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 12,
-                          color: AppColors.primary,
+                          color: context.palette.primary,
                         ),
                       ),
                     ],
@@ -285,7 +285,7 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
     if (!widget.showAppBar) return child;
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'Requests',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
@@ -293,8 +293,8 @@ class _NgoRequestsScreenState extends ConsumerState<NgoRequestsScreen> {
       body: SafeArea(child: child),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: canPublish ? _createRequest : null,
-        backgroundColor: canPublish ? AppColors.primary : AppColors.textLight,
-        foregroundColor: Colors.white,
+        backgroundColor: canPublish ? context.palette.primary : context.palette.textLight,
+        foregroundColor: context.scheme.onPrimary,
         icon: const Icon(Icons.add),
         label: const Text('Request support'),
       ),
@@ -323,10 +323,10 @@ class _RequestCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   CircleAvatar(
-                    backgroundColor: backgroundForUrgency(request.urgency),
+                    backgroundColor: backgroundForUrgency(context, request.urgency),
                     child: Icon(
                       iconForCategory(request.category),
-                      color: colorForUrgency(request.urgency),
+                      color: colorForUrgency(context, request.urgency),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -344,9 +344,9 @@ class _RequestCard extends StatelessWidget {
                         const SizedBox(height: 3),
                         Text(
                           '${request.category.label} · ${request.status.label}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: AppColors.textLight,
+                            color: context.palette.textLight,
                           ),
                         ),
                       ],
@@ -354,8 +354,8 @@ class _RequestCard extends StatelessWidget {
                   ),
                   StatusPill(
                     label: request.urgency.label,
-                    color: colorForUrgency(request.urgency),
-                    background: backgroundForUrgency(request.urgency),
+                    color: colorForUrgency(context, request.urgency),
+                    background: backgroundForUrgency(context, request.urgency),
                   ),
                   if (onClose != null)
                     PopupMenuButton<String>(
@@ -374,9 +374,9 @@ class _RequestCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   request.description,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                     height: 1.4,
                   ),
                 ),
@@ -392,22 +392,22 @@ class _RequestCard extends StatelessWidget {
                   ),
                   Text(
                     '${request.remaining} remaining',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
-                      color: AppColors.primary,
+                      color: context.palette.primary,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 7),
+              SizedBox(height: 7),
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: LinearProgressIndicator(
                   value: request.progress,
                   minHeight: 7,
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.primarySoft,
+                  color: context.palette.primary,
+                  backgroundColor: context.palette.primarySoft,
                 ),
               ),
               const SizedBox(height: 8),
@@ -416,9 +416,9 @@ class _RequestCard extends StatelessWidget {
                     ? 'No deadline set'
                     : 'Needed by ${formatDate(request.neededBy)} '
                           '(${formatRelative(request.neededBy)})',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 10,
-                  color: AppColors.textLight,
+                  color: context.palette.textLight,
                 ),
               ),
             ],

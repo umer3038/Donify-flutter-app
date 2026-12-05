@@ -58,9 +58,9 @@ class _DonorImpact extends ConsumerWidget {
           style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Small actions, meaningful change.',
-          style: TextStyle(color: AppColors.textLight),
+          style: TextStyle(color: context.palette.textLight),
         ),
         const SizedBox(height: 20),
         AppCard(
@@ -69,9 +69,9 @@ class _DonorImpact extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Community Helper',
-                  style: TextStyle(color: AppColors.textLight),
+                  style: TextStyle(color: context.palette.textLight),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -81,14 +81,14 @@ class _DonorImpact extends ConsumerWidget {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 14),
+                SizedBox(height: 14),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 9,
-                    color: AppColors.primary,
-                    backgroundColor: AppColors.primarySoft,
+                    color: context.palette.primary,
+                    backgroundColor: context.palette.primarySoft,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -96,9 +96,9 @@ class _DonorImpact extends ConsumerWidget {
                   level == 1 && completed.isEmpty
                       ? 'Complete 3 donations to reach Level 2'
                       : '${3 - (completed.length % 3)} more donations to reach Level ${level + 1}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                   ),
                 ),
               ],
@@ -133,16 +133,16 @@ class _DonorImpact extends ConsumerWidget {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                const Icon(Icons.eco_outlined, color: AppColors.primary),
+                Icon(Icons.eco_outlined, color: context.palette.primary),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'Your latest contribution was '
                     '${formatRelative(donations.isEmpty ? null : donations.first.donation.createdAt)}. '
                     'Scheduled donations keep the impact going automatically.',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AppColors.textLight,
+                      color: context.palette.textLight,
                       height: 1.4,
                     ),
                   ),
@@ -193,9 +193,9 @@ class _NgoImpact extends ConsumerWidget {
           style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'How donors are showing up for your mission.',
-          style: TextStyle(color: AppColors.textLight),
+          style: TextStyle(color: context.palette.textLight),
         ),
         const SizedBox(height: 18),
         AppCard(
@@ -204,9 +204,9 @@ class _NgoImpact extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Requests published',
-                  style: TextStyle(color: AppColors.textLight),
+                  style: TextStyle(color: context.palette.textLight),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -219,8 +219,8 @@ class _NgoImpact extends ConsumerWidget {
                 const SizedBox(height: 6),
                 Text(
                   '$fulfilled fully fulfilled',
-                  style: const TextStyle(
-                    color: AppColors.primary,
+                  style: TextStyle(
+                    color: context.palette.primary,
                     fontWeight: FontWeight.w600,
                     fontSize: 12,
                   ),
@@ -273,17 +273,17 @@ class _ImpactMetric extends StatelessWidget {
         children: [
           Text(
             value,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
-              color: AppColors.primary,
+              color: context.palette.primary,
             ),
           ),
           const SizedBox(height: 4),
           Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 10, color: AppColors.textLight),
+            style: TextStyle(fontSize: 10, color: context.palette.textLight),
           ),
         ],
       ),

@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme_controller.dart';
 import '../../core/app_exception.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
 import '../auth/change_password_dialog.dart';
 import '../notifications/notifications_screen.dart';
-import 'admin_data_screen.dart';
 import 'admin_donations_screen.dart';
 import 'admin_ngos_screen.dart';
 import 'admin_overview_screen.dart';
@@ -35,7 +35,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     'Donations',
     'Schedules',
     'Users',
-    'Data',
   ];
 
   static const _icons = [
@@ -44,7 +43,14 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     Icons.volunteer_activism_outlined,
     Icons.event_repeat_outlined,
     Icons.people_outline,
-    Icons.storage_outlined,
+  ];
+
+  static const _selectedIcons = [
+    Icons.dashboard_rounded,
+    Icons.business_rounded,
+    Icons.volunteer_activism_rounded,
+    Icons.event_repeat_rounded,
+    Icons.people_rounded,
   ];
 
   Future<void> _logout() async {
@@ -57,31 +63,55 @@ class _AdminShellState extends ConsumerState<AdminShell> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     final pages = <Widget>[
       AdminOverviewScreen(user: widget.user),
       AdminNgosScreen(user: widget.user),
       AdminDonationsScreen(user: widget.user),
       AdminSchedulesScreen(user: widget.user),
       AdminUsersScreen(user: widget.user),
-      AdminDataScreen(user: widget.user),
     ];
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 20,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Donify Admin',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            Text(
-              _labels[_index],
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppColors.textLight,
-                fontWeight: FontWeight.w500,
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [palette.primary, palette.primaryDark],
+                ),
+                borderRadius: BorderRadius.circular(10),
               ),
+              child: Icon(
+                Icons.volunteer_activism_rounded,
+                size: 18,
+                color: palette.isDark ? const Color(0xFF06281A) : Colors.white,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Donify Admin',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+                Text(
+                  _labels[_index],
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: palette.textLight,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -90,16 +120,17 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             margin: const EdgeInsets.symmetric(vertical: 14),
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: AppColors.primarySoft,
+              color: palette.primarySoft,
               borderRadius: BorderRadius.circular(20),
             ),
-            child: const Center(
+            child: Center(
               child: Text(
                 'ADMIN',
                 style: TextStyle(
                   fontSize: 10,
+                  letterSpacing: 0.4,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
+                  color: palette.primary,
                 ),
               ),
             ),
@@ -108,28 +139,69 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           PopupMenuButton<String>(
             tooltip: 'Account',
             onSelected: (value) async {
-              if (value == 'password') {
-                await showChangePasswordDialog(context, user: widget.user);
-              } else if (value == 'logout') {
-                await _logout();
+              switch (value) {
+                case 'password':
+                  await showChangePasswordDialog(context, user: widget.user);
+                case 'appearance':
+                  await showAppearanceSheet(context, ref);
+                case 'logout':
+                  await _logout();
               }
             },
             itemBuilder: (context) => [
               PopupMenuItem(
                 enabled: false,
-                child: Text(
-                  widget.user.email,
-                  style: const TextStyle(fontSize: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.user.name,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: palette.textDark,
+                      ),
+                    ),
+                    Text(
+                      widget.user.email,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: palette.textLight,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const PopupMenuDivider(),
               const PopupMenuItem(
+                value: 'appearance',
+                child: Row(
+                  children: [
+                    Icon(Icons.palette_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('Appearance'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
                 value: 'password',
-                child: Text('Change password'),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, size: 18),
+                    SizedBox(width: 10),
+                    Text('Change password'),
+                  ],
+                ),
               ),
               const PopupMenuItem(
                 value: 'logout',
-                child: Text('Log out'),
+                child: Row(
+                  children: [
+                    Icon(Icons.logout_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Log out'),
+                  ],
+                ),
               ),
             ],
           ),
@@ -137,7 +209,10 @@ class _AdminShellState extends ConsumerState<AdminShell> {
         ],
       ),
       body: SafeArea(
-        child: IndexedStack(index: _index, children: pages),
+        child: AnimatedTabBody(
+          index: _index,
+          child: IndexedStack(index: _index, children: pages),
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
@@ -146,6 +221,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           for (var i = 0; i < _labels.length; i++)
             NavigationDestination(
               icon: Icon(_icons[i]),
+              selectedIcon: Icon(_selectedIcons[i]),
               label: _labels[i],
             ),
         ],

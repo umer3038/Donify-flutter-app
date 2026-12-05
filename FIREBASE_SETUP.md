@@ -36,6 +36,28 @@ If you ever point the app at a new project, enable it first:
 Until a provider is enabled, the app still works — it stays on local SQLite and
 the outbox keeps every write queued.
 
+### Google sign-in (web)
+
+The web build offers **Continue with Google** on the sign-in and registration
+screens. It uses Firebase's popup flow, so it must be enabled once in the
+console:
+
+1. Open <https://console.firebase.google.com/project/donify-c35ab/authentication/providers>
+2. **Add new provider → Google → Enable → Save**.
+3. Pick a project support email, then save.
+4. Confirm the hosting domain is listed under **Authentication → Settings →
+   Authorized domains** (`donify-c35ab.web.app` and `localhost`).
+
+Behaviour:
+
+- A brand-new Google user is created as an active **donor**.
+- An existing email/password or NGO account that signs in with Google keeps its
+  role and status; the Google uid is linked to the shared profile.
+- If the email is already linked to a different Firebase credential, the app
+  asks the person to use their password instead of silently merging accounts.
+- Google sign-in is web-only for now. The mobile builds keep the email/password
+  flow until the native Google SDK is added.
+
 ## 2. Regenerating the configuration
 
 If you add platforms or rotate apps, from `flutter_application_1/`:
@@ -187,7 +209,7 @@ queued before sign-in simply stay in `sync_outbox`.
 
 ## Verification
 
-`flutter analyze`, `flutter test` (53 tests) and `flutter build web --release`
+`flutter analyze`, `flutter test` (55 tests) and `flutter build web --release`
 pass. Against `donify-c35ab`, the following were confirmed with real network
 calls:
 

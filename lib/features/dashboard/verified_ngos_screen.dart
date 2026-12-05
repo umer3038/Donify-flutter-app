@@ -59,9 +59,9 @@ class _VerifiedNgosScreenState extends ConsumerState<VerifiedNgosScreen> {
           style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Support trusted organizations making an impact near you.',
-          style: TextStyle(color: AppColors.textLight),
+          style: TextStyle(color: context.palette.textLight),
         ),
         const SizedBox(height: 16),
         TextField(
@@ -148,17 +148,17 @@ class _NgoCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: AppColors.primarySoft,
+                    backgroundColor: context.palette.primarySoft,
                     child: Icon(
                       iconForCategory(ngo.causeCategory),
-                      color: AppColors.primary,
+                      color: context.palette.primary,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -178,17 +178,17 @@ class _NgoCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 5),
-                            const Icon(
+                            Icon(
                               Icons.verified,
-                              color: AppColors.primary,
+                              color: context.palette.primary,
                               size: 16,
                             ),
                           ],
                         ),
                         Text(
                           '${ngo.causeCategory.label} · ${formatDistance(distance)}',
-                          style: const TextStyle(
-                            color: AppColors.textLight,
+                          style: TextStyle(
+                            color: context.palette.textLight,
                             fontSize: 12,
                           ),
                         ),
@@ -201,9 +201,9 @@ class _NgoCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   ngo.description,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                     height: 1.4,
                   ),
                 ),
@@ -215,29 +215,29 @@ class _NgoCard extends StatelessWidget {
                   children: [
                     Text(
                       '${requests.length} open request${requests.length == 1 ? '' : 's'}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.textLight,
+                        color: context.palette.textLight,
                       ),
                     ),
                     Text(
                       '${(progress * 100).round()}% covered',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.primary,
+                        color: context.palette.primary,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 7),
+                SizedBox(height: 7),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 7,
-                    color: AppColors.primary,
-                    backgroundColor: AppColors.primarySoft,
+                    color: context.palette.primary,
+                    backgroundColor: context.palette.primarySoft,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -249,7 +249,7 @@ class _NgoCard extends StatelessWidget {
                         Icon(
                           Icons.circle,
                           size: 6,
-                          color: colorForUrgency(view.request.urgency),
+                          color: colorForUrgency(context, view.request.urgency),
                         ),
                         const SizedBox(width: 6),
                         Expanded(
@@ -265,17 +265,17 @@ class _NgoCard extends StatelessWidget {
                   ),
               ] else ...[
                 const SizedBox(height: 10),
-                const Text(
+                Text(
                   'No open requests right now.',
-                  style: TextStyle(fontSize: 11, color: AppColors.textLight),
+                  style: TextStyle(fontSize: 11, color: context.palette.textLight),
                 ),
               ],
               if (topRequest != null)
                 Text(
                   'Needed ${formatRelative(topRequest.request.neededBy)}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 10,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                   ),
                 ),
               const SizedBox(height: 12),

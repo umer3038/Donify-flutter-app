@@ -197,9 +197,9 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Scheduled donations are generated automatically while the app is open.',
-              style: TextStyle(color: AppColors.textLight, height: 1.4),
+              style: TextStyle(color: context.palette.textLight, height: 1.4),
             ),
             const SizedBox(height: 20),
             TextFormField(
@@ -268,7 +268,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
               'Repeat',
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -277,7 +277,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
                   ChoiceChip(
                     label: Text(option.label),
                     selected: _recurrence == option,
-                    selectedColor: AppColors.primarySoft,
+                    selectedColor: context.palette.primarySoft,
                     onSelected: (_) => setState(() => _recurrence = option),
                   ),
               ],

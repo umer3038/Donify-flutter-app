@@ -76,9 +76,9 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Platform health, partnerships and live operations.',
-          style: TextStyle(color: AppColors.textLight, fontSize: 12),
+          style: TextStyle(color: context.palette.textLight, fontSize: 12),
         ),
         const SizedBox(height: 16),
         Row(
@@ -87,12 +87,12 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
               child: FilledButton.icon(
                 onPressed: _running ? null : _runAutomation,
                 icon: _running
-                    ? const SizedBox(
+                    ? SizedBox(
                         height: 16,
                         width: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Colors.white,
+                          color: context.scheme.onPrimary,
                         ),
                       )
                     : const Icon(Icons.bolt, size: 18),
@@ -175,19 +175,19 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
                 Text(
                   '${(metrics.fulfillmentRate * 100).round()}% of requested '
                   'items have been covered.',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                   ),
                 ),
-                const SizedBox(height: 12),
+                SizedBox(height: 12),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: LinearProgressIndicator(
                     value: metrics.fulfillmentRate,
                     minHeight: 9,
-                    color: AppColors.primary,
-                    backgroundColor: AppColors.primarySoft,
+                    color: context.palette.primary,
+                    backgroundColor: context.palette.primarySoft,
                   ),
                 ),
                 if (metrics.byCategory.isNotEmpty) ...[
@@ -206,19 +206,19 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
                     children: [
                       for (final entry in metrics.byCategory.entries)
                         Container(
-                          padding: const EdgeInsets.symmetric(
+                          padding: EdgeInsets.symmetric(
                             horizontal: 9,
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.bg,
+                            color: context.palette.bg,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
                             '${entry.key}: ${entry.value}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 10,
-                              color: AppColors.textDark,
+                              color: context.palette.textDark,
                             ),
                           ),
                         ),
@@ -233,9 +233,9 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
         const SectionHeading(title: 'Audit trail'),
         const SizedBox(height: 8),
         if (audit.isEmpty)
-          const Text(
+          Text(
             'Administrative actions will appear here.',
-            style: TextStyle(color: AppColors.textLight, fontSize: 12),
+            style: TextStyle(color: context.palette.textLight, fontSize: 12),
           )
         else
           ...audit.take(12).map(
@@ -244,11 +244,11 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
                 dense: true,
                 leading: CircleAvatar(
                   radius: 16,
-                  backgroundColor: AppColors.primarySoft,
-                  child: const Icon(
+                  backgroundColor: context.palette.primarySoft,
+                  child: Icon(
                     Icons.history,
                     size: 16,
-                    color: AppColors.primary,
+                    color: context.palette.primary,
                   ),
                 ),
                 title: Text(
@@ -304,13 +304,13 @@ class _MetricCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                   ),
                 ),
               ),
-              Icon(icon, size: 18, color: AppColors.primary),
+              Icon(icon, size: 18, color: context.palette.primary),
             ],
           ),
           const Spacer(),
@@ -326,9 +326,9 @@ class _MetricCard extends StatelessWidget {
             detail,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 9,
-              color: AppColors.primary,
+              color: context.palette.primary,
               fontWeight: FontWeight.w600,
             ),
           ),

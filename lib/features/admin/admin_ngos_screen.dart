@@ -121,8 +121,8 @@ class _PartnersTabState extends ConsumerState<_PartnersTab> {
             Expanded(
               child: Text(
                 '${ngos.length} partners · $pending pending review',
-                style: const TextStyle(
-                  color: AppColors.textLight,
+                style: TextStyle(
+                  color: context.palette.textLight,
                   fontSize: 12,
                 ),
               ),
@@ -180,7 +180,7 @@ class _NgoAdminCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -188,10 +188,10 @@ class _NgoAdminCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   CircleAvatar(
-                    backgroundColor: AppColors.primarySoft,
+                    backgroundColor: context.palette.primarySoft,
                     child: Icon(
                       iconForCategory(ngo.causeCategory),
-                      color: AppColors.primary,
+                      color: context.palette.primary,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -209,9 +209,9 @@ class _NgoAdminCard extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           '${ngo.causeCategory.label} · ${ngo.address}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: AppColors.textLight,
+                            color: context.palette.textLight,
                           ),
                         ),
                       ],
@@ -222,8 +222,8 @@ class _NgoAdminCard extends StatelessWidget {
                     children: [
                       StatusPill(
                         label: ngo.verificationStatus.label,
-                        color: colorForVerification(ngo.verificationStatus),
-                        background: backgroundForVerification(
+                        color: colorForVerification(context, ngo.verificationStatus),
+                        background: backgroundForVerification(context, 
                           ngo.verificationStatus,
                         ),
                       ),
@@ -246,9 +246,9 @@ class _NgoAdminCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   ngo.description,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppColors.textLight,
+                    color: context.palette.textLight,
                     height: 1.4,
                   ),
                 ),
@@ -256,9 +256,9 @@ class _NgoAdminCard extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 '${ngo.contactEmail} · added ${formatDate(ngo.createdAt)}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 10,
-                  color: AppColors.textLight,
+                  color: context.palette.textLight,
                 ),
               ),
               const SizedBox(height: 12),
@@ -366,8 +366,8 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
               child: Text(
                 '${requests.where((view) => view.request.isOpen).length} open of '
                 '${requests.length} requests',
-                style: const TextStyle(
-                  color: AppColors.textLight,
+                style: TextStyle(
+                  color: context.palette.textLight,
                   fontSize: 12,
                 ),
               ),
@@ -404,12 +404,12 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           CircleAvatar(
-                            backgroundColor: backgroundForUrgency(
+                            backgroundColor: backgroundForUrgency(context, 
                               view.request.urgency,
                             ),
                             child: Icon(
                               iconForCategory(view.request.category),
-                              color: colorForUrgency(view.request.urgency),
+                              color: colorForUrgency(context, view.request.urgency),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -428,9 +428,9 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                                 Text(
                                   '${view.ngo.name} · '
                                   '${view.request.category.label}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 11,
-                                    color: AppColors.textLight,
+                                    color: context.palette.textLight,
                                   ),
                                 ),
                               ],
@@ -468,21 +468,21 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                           ),
                           StatusPill(
                             label: view.request.urgency.label,
-                            color: colorForUrgency(view.request.urgency),
-                            background: backgroundForUrgency(
+                            color: colorForUrgency(context, view.request.urgency),
+                            background: backgroundForUrgency(context, 
                               view.request.urgency,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 7),
+                      SizedBox(height: 7),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
                         child: LinearProgressIndicator(
                           value: view.request.progress,
                           minHeight: 7,
-                          color: AppColors.primary,
-                          backgroundColor: AppColors.primarySoft,
+                          color: context.palette.primary,
+                          backgroundColor: context.palette.primarySoft,
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -490,9 +490,9 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                         view.request.neededBy == null
                             ? 'No deadline set'
                             : 'Needed by ${formatDate(view.request.neededBy)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
-                          color: AppColors.textLight,
+                          color: context.palette.textLight,
                         ),
                       ),
                     ],

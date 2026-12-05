@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 class FirebaseSignInResult {
   const FirebaseSignInResult({this.uid, this.errorCode, this.message});
@@ -35,6 +36,35 @@ class FirebaseAuthService {
   bool get isAvailable => _auth != null;
 
   String? get currentUid => _auth?.currentUser?.uid;
+
+  String? get currentEmail => _auth?.currentUser?.email;
+
+  String? get currentDisplayName => _auth?.currentUser?.displayName;
+
+  /// Whether the current platform can offer the one-tap Google flow.
+  ///
+  /// Web uses Firebase's popup provider, which needs no extra native SDK. The
+  /// mobile flow will be added with the platform-specific Google SDK.
+  bool get supportsGoogleSignIn => kIsWeb && isAvailable;
+
+  Future<FirebaseSignInResult> signInWithGoogle() async {
+    final auth = _auth;
+    if (auth == null) return const FirebaseSignInResult();
+    if (!kIsWeb) {
+      return const FirebaseSignInResult(
+        errorCode: 'unsupported-platform',
+        message: 'Google sign-in is currently available on the web app.',
+      );
+    }
+    try {
+      final provider = GoogleAuthProvider();
+      provider.setCustomParameters({'prompt': 'select_account'});
+      final credential = await auth.signInWithPopup(provider);
+      return FirebaseSignInResult(uid: credential.user?.uid);
+    } catch (error) {
+      return FirebaseSignInResult.failure(error);
+    }
+  }
 
   Future<FirebaseSignInResult> signIn({
     required String email,

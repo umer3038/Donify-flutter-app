@@ -137,19 +137,19 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
           const SizedBox(height: 4),
           Text(
             'Choose a verified NGO for "${view.donation.title}".',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
-              color: AppColors.textLight,
+              color: context.palette.textLight,
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           for (final ngo in ngos)
             ListTile(
               leading: CircleAvatar(
-                backgroundColor: AppColors.primarySoft,
+                backgroundColor: context.palette.primarySoft,
                 child: Icon(
                   iconForCategory(ngo.causeCategory),
-                  color: AppColors.primary,
+                  color: context.palette.primary,
                   size: 20,
                 ),
               ),
@@ -162,7 +162,7 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
                 style: const TextStyle(fontSize: 11),
               ),
               trailing: view.donation.assignedNgoId == ngo.id
-                  ? const Icon(Icons.check, color: AppColors.primary)
+                  ? Icon(Icons.check, color: context.palette.primary)
                   : null,
               onTap: () => Navigator.pop(context, ngo),
             ),
@@ -214,7 +214,7 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
         Text(
           '${donations.length} donations · '
           '${donations.where((view) => view.donation.status.isOpen).length} open',
-          style: const TextStyle(color: AppColors.textLight, fontSize: 12),
+          style: TextStyle(color: context.palette.textLight, fontSize: 12),
         ),
         const SizedBox(height: 10),
         SingleChildScrollView(
@@ -224,19 +224,19 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
-                  label: const Text('All'),
+                  label: Text('All'),
                   selected: _filter == null,
-                  selectedColor: AppColors.primarySoft,
+                  selectedColor: context.palette.primarySoft,
                   onSelected: (_) => setState(() => _filter = null),
                 ),
               ),
               for (final status in DonationStatus.values)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     label: Text(status.label),
                     selected: _filter == status,
-                    selectedColor: AppColors.primarySoft,
+                    selectedColor: context.palette.primarySoft,
                     onSelected: (_) => setState(() => _filter = status),
                   ),
                 ),
@@ -299,10 +299,10 @@ class _AdminDonationCard extends StatelessWidget {
             child: Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: backgroundForDonationStatus(donation.status),
+                  backgroundColor: backgroundForDonationStatus(context, donation.status),
                   child: Icon(
                     iconForCategory(donation.category),
-                    color: colorForDonationStatus(donation.status),
+                    color: colorForDonationStatus(context, donation.status),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -322,18 +322,18 @@ class _AdminDonationCard extends StatelessWidget {
                         '${view.donorName} → '
                         '${view.ngoName ?? 'unassigned'} · '
                         '${quantityLabel(donation.quantity, donation.unit)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
-                          color: AppColors.textLight,
+                          color: context.palette.textLight,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         '${donation.source.label} · '
                         '${formatRelative(donation.createdAt)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 9,
-                          color: AppColors.textLight,
+                          color: context.palette.textLight,
                         ),
                       ),
                     ],
@@ -341,8 +341,8 @@ class _AdminDonationCard extends StatelessWidget {
                 ),
                 StatusPill(
                   label: donation.status.label,
-                  color: colorForDonationStatus(donation.status),
-                  background: backgroundForDonationStatus(donation.status),
+                  color: colorForDonationStatus(context, donation.status),
+                  background: backgroundForDonationStatus(context, donation.status),
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Donation actions',

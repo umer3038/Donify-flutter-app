@@ -107,10 +107,10 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
             children: [
-              const Icon(
+              Icon(
                 Icons.admin_panel_settings_outlined,
                 size: 44,
-                color: AppColors.primary,
+                color: context.palette.primary,
               ),
               const SizedBox(height: 12),
               const Text(
@@ -118,26 +118,26 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
                 style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 'The administrator verifies NGOs, manages users and oversees '
                 'every donation. This is a one-time step — choose a strong '
                 'password and keep it private.',
-                style: TextStyle(color: AppColors.textLight, height: 1.4),
+                style: TextStyle(color: context.palette.textLight, height: 1.4),
               ),
               const SizedBox(height: 20),
               Container(
-                padding: const EdgeInsets.all(14),
+                padding: EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.primarySoft,
+                  color: context.palette.primarySoft,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Row(
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(
                       Icons.shield_outlined,
                       size: 18,
-                      color: AppColors.primary,
+                      color: context.palette.primary,
                     ),
                     SizedBox(width: 10),
                     Expanded(
@@ -176,13 +176,13 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 'Use the workspace owner email configured in firestore.rules. '
                 'You will verify the address by email before the account can '
                 'claim the first administrator.',
                 style: TextStyle(
                   fontSize: 11,
-                  color: AppColors.textLight,
+                  color: context.palette.textLight,
                   height: 1.35,
                 ),
               ),
@@ -233,25 +233,25 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 24),
+              SizedBox(height: 24),
               SizedBox(
                 height: 54,
                 child: ElevatedButton(
                   onPressed: _loading ? null : _submit,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
+                    backgroundColor: context.palette.primary,
+                    foregroundColor: context.scheme.onPrimary,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   child: _loading
-                      ? const SizedBox(
+                      ? SizedBox(
                           height: 20,
                           width: 20,
                           child: CircularProgressIndicator(
-                            color: Colors.white,
+                            color: context.scheme.onPrimary,
                             strokeWidth: 2,
                           ),
                         )
@@ -278,21 +278,21 @@ class _AdminSetupScreenState extends ConsumerState<AdminSetupScreen> {
   }) {
     return InputDecoration(
       hintText: hint,
-      prefixIcon: Icon(icon, color: AppColors.textLight, size: 20),
+      prefixIcon: Icon(icon, color: context.palette.textLight, size: 20),
       suffixIcon: suffix,
       filled: true,
-      fillColor: Colors.white,
+      fillColor: context.palette.surface,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.formBorder),
+        borderSide: BorderSide(color: context.palette.formBorder),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.formBorder),
+        borderSide: BorderSide(color: context.palette.formBorder),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+        borderSide: BorderSide(color: context.palette.primary, width: 1.5),
       ),
     );
   }

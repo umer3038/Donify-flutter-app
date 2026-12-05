@@ -95,33 +95,39 @@ class _DonorHome extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 100),
         children: [
-          _WelcomeCard(
-            name: user.name,
-            subtitle: 'Your kindness makes a difference 💚',
-            badge: 'Level $level Community Helper',
-            isNgo: false,
+          Reveal(
+            index: 0,
+            child: _WelcomeCard(
+              name: user.name,
+              subtitle: 'Your kindness makes a difference 💚',
+              badge: 'Level $level Community Helper',
+              isNgo: false,
+            ),
           ),
           const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: _SummaryCard(
-                  title: 'Total donated',
-                  value: '$itemsDonated items',
-                  detail: '$posted donations',
-                  icon: Icons.inventory_2_outlined,
+          Reveal(
+            index: 1,
+            child: Row(
+              children: [
+                Expanded(
+                  child: _SummaryCard(
+                    title: 'Total donated',
+                    value: '$itemsDonated items',
+                    detail: '$posted donations',
+                    icon: Icons.inventory_2_outlined,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _SummaryCard(
-                  title: 'Completed',
-                  value: '$completed pickups',
-                  detail: '100% verified',
-                  icon: Icons.check_circle_outline,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _SummaryCard(
+                    title: 'Completed',
+                    value: '$completed pickups',
+                    detail: '100% verified',
+                    icon: Icons.check_circle_outline,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 24),
           if (nextSchedule != null) ...[
@@ -135,9 +141,9 @@ class _DonorHome extends ConsumerWidget {
               child: ListTile(
                 contentPadding: const EdgeInsets.all(14),
                 onTap: onOpenSchedules,
-                leading: const CircleAvatar(
-                  backgroundColor: AppColors.primarySoft,
-                  child: Icon(Icons.event_repeat, color: AppColors.primary),
+                leading: CircleAvatar(
+                  backgroundColor: context.palette.primarySoft,
+                  child: Icon(Icons.event_repeat, color: context.palette.primary),
                 ),
                 title: Text(
                   nextSchedule.title,
@@ -186,9 +192,9 @@ class _DonorHome extends ConsumerWidget {
             onAction: onOpenNgos,
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Matched by category, urgency, quantity and distance.',
-            style: TextStyle(color: AppColors.textLight, fontSize: 11),
+            style: TextStyle(color: context.palette.textLight, fontSize: 11),
           ),
           const SizedBox(height: 10),
           if (requests.isEmpty)
@@ -222,14 +228,14 @@ class _DonorHome extends ConsumerWidget {
           const SizedBox(height: 18),
           Row(
             children: [
-              const Icon(Icons.verified_outlined, size: 16, color: AppColors.textLight),
+              Icon(Icons.verified_outlined, size: 16, color: context.palette.textLight),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   ngosAsync.hasValue
                       ? '${ngos.length} verified NGOs are active on Donify near you.'
                       : 'Checking for verified NGOs near you…',
-                  style: const TextStyle(color: AppColors.textLight, fontSize: 11),
+                  style: TextStyle(color: context.palette.textLight, fontSize: 11),
                 ),
               ),
             ],
@@ -346,9 +352,9 @@ class _NgoHome extends ConsumerWidget {
         ),
         const SizedBox(height: 10),
         if (openRequests.isEmpty)
-          const Text(
+          Text(
             'Your published requests will appear here.',
-            style: TextStyle(color: AppColors.textLight, fontSize: 12),
+            style: TextStyle(color: context.palette.textLight, fontSize: 12),
           )
         else
           ...openRequests.take(3).map(
@@ -356,10 +362,10 @@ class _NgoHome extends ConsumerWidget {
               margin: const EdgeInsets.only(bottom: 10),
               child: ListTile(
                 leading: CircleAvatar(
-                  backgroundColor: backgroundForUrgency(view.request.urgency),
+                  backgroundColor: backgroundForUrgency(context, view.request.urgency),
                   child: Icon(
                     iconForCategory(view.request.category),
-                    color: colorForUrgency(view.request.urgency),
+                    color: colorForUrgency(context, view.request.urgency),
                   ),
                 ),
                 title: Text(
@@ -373,8 +379,8 @@ class _NgoHome extends ConsumerWidget {
                 ),
                 trailing: StatusPill(
                   label: view.request.urgency.label,
-                  color: colorForUrgency(view.request.urgency),
-                  background: backgroundForUrgency(view.request.urgency),
+                  color: colorForUrgency(context, view.request.urgency),
+                  background: backgroundForUrgency(context, view.request.urgency),
                 ),
               ),
             ),
@@ -417,11 +423,25 @@ class _WelcomeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: palette.isDark
+              ? const [Color(0xFF14532D), Color(0xFF166534)]
+              : [palette.primary, palette.primaryDark],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: palette.primary.withValues(alpha: 0.24),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,12 +452,17 @@ class _WelcomeCard extends StatelessWidget {
               color: Colors.white,
               fontSize: 20,
               fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
             ),
           ),
           const SizedBox(height: 4),
           Text(
             subtitle,
-            style: const TextStyle(color: Colors.white, fontSize: 13),
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 13,
+              height: 1.4,
+            ),
           ),
           const SizedBox(height: 18),
           Container(
@@ -450,7 +475,9 @@ class _WelcomeCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  isNgo ? Icons.verified_outlined : Icons.workspace_premium_outlined,
+                  isNgo
+                      ? Icons.verified_outlined
+                      : Icons.workspace_premium_outlined,
                   color: Colors.white,
                   size: 20,
                 ),
@@ -487,48 +514,72 @@ class _SummaryCard extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 8)],
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  color: AppColors.textLight,
-                  fontSize: 11,
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: palette.border),
+        boxShadow: [
+          BoxShadow(
+            color: palette.shadow,
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: palette.textLight,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
-            Icon(icon, color: AppColors.primary, size: 19),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          detail,
-          style: const TextStyle(
-            color: AppColors.primary,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: palette.primarySoft,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, color: palette.primary, size: 17),
+              ),
+            ],
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(height: 12),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+              color: palette.textDark,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            detail,
+            style: TextStyle(
+              color: palette.primary,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ActiveNeedCard extends StatelessWidget {
@@ -552,10 +603,10 @@ class _ActiveNeedCard extends StatelessWidget {
               Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: backgroundForUrgency(request.urgency),
+                    backgroundColor: backgroundForUrgency(context, request.urgency),
                     child: Icon(
                       iconForCategory(request.category),
-                      color: colorForUrgency(request.urgency),
+                      color: colorForUrgency(context, request.urgency),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -567,8 +618,8 @@ class _ActiveNeedCard extends StatelessWidget {
                   ),
                   StatusPill(
                     label: request.urgency.label,
-                    color: colorForUrgency(request.urgency),
-                    background: backgroundForUrgency(request.urgency),
+                    color: colorForUrgency(context, request.urgency),
+                    background: backgroundForUrgency(context, request.urgency),
                   ),
                 ],
               ),
@@ -578,26 +629,26 @@ class _ActiveNeedCard extends StatelessWidget {
                 children: [
                   Text(
                     '${request.quantityFulfilled} of ${request.quantityRequested} ${request.unit}',
-                    style: const TextStyle(fontSize: 11, color: AppColors.textLight),
+                    style: TextStyle(fontSize: 11, color: context.palette.textLight),
                   ),
                   Text(
                     '${request.remaining} remaining',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
-                      color: AppColors.primary,
+                      color: context.palette.primary,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 7),
+              SizedBox(height: 7),
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: LinearProgressIndicator(
                   value: request.progress,
                   minHeight: 7,
-                  color: AppColors.primary,
-                  backgroundColor: AppColors.primarySoft,
+                  color: context.palette.primary,
+                  backgroundColor: context.palette.primarySoft,
                 ),
               ),
               const SizedBox(height: 10),
@@ -605,7 +656,7 @@ class _ActiveNeedCard extends StatelessWidget {
                 request.neededBy == null
                     ? 'No deadline set'
                     : 'Needed by ${formatDate(request.neededBy)}',
-                style: const TextStyle(color: AppColors.textLight, fontSize: 11),
+                style: TextStyle(color: context.palette.textLight, fontSize: 11),
               ),
             ],
           ),

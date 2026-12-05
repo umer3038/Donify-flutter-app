@@ -296,15 +296,15 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                   ),
                   StatusPill(
                     label: donation.status.label,
-                    color: colorForDonationStatus(donation.status),
-                    background: backgroundForDonationStatus(donation.status),
+                    color: colorForDonationStatus(context, donation.status),
+                    background: backgroundForDonationStatus(context, donation.status),
                   ),
                 ],
               ),
               const SizedBox(height: 5),
               Text(
                 '${donation.source.label} · ${formatRelative(donation.createdAt)}',
-                style: const TextStyle(color: AppColors.textLight),
+                style: TextStyle(color: context.palette.textLight),
               ),
               const SizedBox(height: 18),
               _LifecycleTimeline(status: donation.status),
@@ -315,33 +315,33 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.timer_outlined,
-                          color: AppColors.primary,
+                          color: context.palette.primary,
                           size: 40,
                         ),
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           'Handoff window remaining',
-                          style: TextStyle(color: AppColors.textLight),
+                          style: TextStyle(color: context.palette.textLight),
                         ),
                         const SizedBox(height: 3),
                         Text(
                           formatCountdown(donation.handoffExpiresAt),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 40,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.primary,
+                            color: context.palette.primary,
                           ),
                         ),
-                        const Text(
+                        Text(
                           'If the handoff is not confirmed, the donation returns '
                           'to your open donations and the reserved quantity is '
                           'released automatically.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 11,
-                            color: AppColors.textLight,
+                            color: context.palette.textLight,
                           ),
                         ),
                       ],
@@ -417,9 +417,9 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                   onAction: _recompute,
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Ranked by category, urgency, quantity coverage and distance.',
-                  style: TextStyle(color: AppColors.textLight, fontSize: 11),
+                  style: TextStyle(color: context.palette.textLight, fontSize: 11),
                 ),
                 const SizedBox(height: 10),
                 for (final match in suggestions)
@@ -458,9 +458,9 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                       horizontal: 14,
                       vertical: 4,
                     ),
-                    leading: const CircleAvatar(
-                      backgroundColor: AppColors.primarySoft,
-                      child: Icon(Icons.mail_outline, color: AppColors.primary),
+                    leading: CircleAvatar(
+                      backgroundColor: context.palette.primarySoft,
+                      child: Icon(Icons.mail_outline, color: context.palette.primary),
                     ),
                     title: Text(
                       ngo?.contactEmail ?? 'Contact ${view.ngoName}',
@@ -491,9 +491,9 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                       horizontal: 14,
                       vertical: 4,
                     ),
-                    leading: const CircleAvatar(
-                      backgroundColor: AppColors.primarySoft,
-                      child: Icon(Icons.mail_outline, color: AppColors.primary),
+                    leading: CircleAvatar(
+                      backgroundColor: context.palette.primarySoft,
+                      child: Icon(Icons.mail_outline, color: context.palette.primary),
                     ),
                     title: Text(
                       view.donorEmail ?? 'Donor contact unavailable',
@@ -520,11 +520,11 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                       horizontal: 14,
                       vertical: 4,
                     ),
-                    leading: const CircleAvatar(
-                      backgroundColor: AppColors.primarySoft,
+                    leading: CircleAvatar(
+                      backgroundColor: context.palette.primarySoft,
                       child: Icon(
                         Icons.location_on_outlined,
-                        color: AppColors.primary,
+                        color: context.palette.primary,
                       ),
                     ),
                     title: const Text(
@@ -550,10 +550,10 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                 ),
               ],
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'This donation is stored on your device and queued for sync.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: AppColors.textLight),
+                style: TextStyle(fontSize: 10, color: context.palette.textLight),
               ),
             ],
           );
@@ -599,14 +599,14 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
       if (donation.status == DonationStatus.received) {
         widgets.add(
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.primarySoft,
+              color: context.palette.primarySoft,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Icon(Icons.hourglass_bottom, color: AppColors.primary),
+                Icon(Icons.hourglass_bottom, color: context.palette.primary),
                 SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -746,7 +746,7 @@ class _LifecycleTimeline extends StatelessWidget {
     final current = _currentIndex;
     return AppCard(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        padding: EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Row(
           children: [
             for (var index = 0; index < _steps.length; index++) ...[
@@ -755,8 +755,8 @@ class _LifecycleTimeline extends StatelessWidget {
                   child: Container(
                     height: 2,
                     color: index <= current
-                        ? AppColors.primary
-                        : const Color(0xFFE0E0E0),
+                        ? context.palette.primary
+                        : context.palette.border,
                   ),
                 ),
               Column(
@@ -764,8 +764,8 @@ class _LifecycleTimeline extends StatelessWidget {
                   CircleAvatar(
                     radius: 11,
                     backgroundColor: index <= current
-                        ? AppColors.primary
-                        : const Color(0xFFECEFF1),
+                        ? context.palette.primary
+                        : context.palette.surfaceAlt,
                     child: Icon(
                       index < current
                           ? Icons.check
@@ -774,8 +774,8 @@ class _LifecycleTimeline extends StatelessWidget {
                           : Icons.circle_outlined,
                       size: 11,
                       color: index <= current
-                          ? Colors.white
-                          : AppColors.textLight,
+                          ? context.scheme.onPrimary
+                          : context.palette.textLight,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -790,8 +790,8 @@ class _LifecycleTimeline extends StatelessWidget {
                             ? FontWeight.w800
                             : FontWeight.w500,
                         color: index <= current
-                            ? AppColors.textDark
-                            : AppColors.textLight,
+                            ? context.palette.textDark
+                            : context.palette.textLight,
                       ),
                     ),
                   ),
@@ -829,18 +829,18 @@ class _InfoRow extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
     leading: CircleAvatar(
-      backgroundColor: AppColors.primarySoft,
-      child: Icon(icon, color: AppColors.primary, size: 20),
+      backgroundColor: context.palette.primarySoft,
+      child: Icon(icon, color: context.palette.primary, size: 20),
     ),
     title: Text(
       title,
-      style: const TextStyle(fontSize: 11, color: AppColors.textLight),
+      style: TextStyle(fontSize: 11, color: context.palette.textLight),
     ),
     subtitle: Text(
       value,
-      style: const TextStyle(
+      style: TextStyle(
         fontWeight: FontWeight.w700,
-        color: AppColors.textDark,
+        color: context.palette.textDark,
       ),
     ),
   );

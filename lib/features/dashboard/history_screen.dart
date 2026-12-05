@@ -45,7 +45,7 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
           widget.user.isNgo
               ? 'Every handoff your organisation completes.'
               : 'Every contribution leaves a trace of good.',
-          style: const TextStyle(color: AppColors.textLight),
+          style: TextStyle(color: context.palette.textLight),
         ),
         const SizedBox(height: 16),
         SingleChildScrollView(
@@ -55,19 +55,19 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
-                  label: const Text('All'),
+                  label: Text('All'),
                   selected: _filter == null,
-                  selectedColor: AppColors.primarySoft,
+                  selectedColor: context.palette.primarySoft,
                   onSelected: (_) => setState(() => _filter = null),
                 ),
               ),
               for (final status in DonationStatus.values)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     label: Text(status.label),
                     selected: _filter == status,
-                    selectedColor: AppColors.primarySoft,
+                    selectedColor: context.palette.primarySoft,
                     onSelected: (_) => setState(() => _filter = status),
                   ),
                 ),

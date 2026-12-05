@@ -191,9 +191,9 @@ class _DonationComposerScreenState
             style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'We match your item with verified NGOs requesting it, ranked by urgency, quantity and distance.',
-            style: TextStyle(color: AppColors.textLight, height: 1.4),
+            style: TextStyle(color: context.palette.textLight, height: 1.4),
           ),
           const SizedBox(height: 22),
           const Text('Category', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -298,9 +298,9 @@ class _DonationComposerScreenState
                 'Save it for later or repeat it automatically.',
                 style: TextStyle(fontSize: 11),
               ),
-              secondary: const Icon(
+              secondary: Icon(
                 Icons.event_repeat,
-                color: AppColors.primary,
+                color: context.palette.primary,
               ),
             ),
           ),
@@ -334,11 +334,11 @@ class _DonationComposerScreenState
             child: ElevatedButton.icon(
               onPressed: _saving ? null : _save,
               icon: _saving
-                  ? const SizedBox(
+                  ? SizedBox(
                       height: 18,
                       width: 18,
                       child: CircularProgressIndicator(
-                        color: Colors.white,
+                        color: context.scheme.onPrimary,
                         strokeWidth: 2,
                       ),
                     )
@@ -353,10 +353,10 @@ class _DonationComposerScreenState
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
+          Text(
             'Donations are saved locally first and queued for sync.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 10, color: AppColors.textLight),
+            style: TextStyle(fontSize: 10, color: context.palette.textLight),
           ),
         ],
       ),
@@ -400,13 +400,13 @@ class _MatchPreview extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              const Icon(Icons.search_off, color: AppColors.textLight),
+              Icon(Icons.search_off, color: context.palette.textLight),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'No verified NGO is currently requesting ${category.label.toLowerCase()}. '
                   'You can still post it and we will match it as soon as a request appears.',
-                  style: const TextStyle(fontSize: 11, color: AppColors.textLight),
+                  style: TextStyle(fontSize: 11, color: context.palette.textLight),
                 ),
               ),
             ],
@@ -423,9 +423,9 @@ class _MatchPreview extends StatelessWidget {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Tap a match to make it your preferred NGO.',
-          style: TextStyle(fontSize: 11, color: AppColors.textLight),
+          style: TextStyle(fontSize: 11, color: context.palette.textLight),
         ),
         const SizedBox(height: 10),
         for (final match in matches)
@@ -483,7 +483,7 @@ class _ScheduleFields extends StatelessWidget {
               'Repeat',
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -492,7 +492,7 @@ class _ScheduleFields extends StatelessWidget {
                   ChoiceChip(
                     label: Text(option.label),
                     selected: recurrence == option,
-                    selectedColor: AppColors.primarySoft,
+                    selectedColor: context.palette.primarySoft,
                     onSelected: (_) => onRecurrence(option),
                   ),
               ],

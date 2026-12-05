@@ -263,6 +263,180 @@ class AuthRepository {
     return refreshed.isEmpty ? user : AppUser.fromMap(refreshed.first);
   }
 
+  /// Signs in with a Google account on the web build.
+  ///
+  /// Google is the shared credential. An existing synced profile keeps its role
+  /// and status; a brand-new Google user becomes an active donor. Local password
+  /// login stays available for accounts that have one.
+  Future<AppUser> loginWithGoogle() async {
+    final firebase = _firebase;
+    if (firebase == null || !firebase.isAvailable) {
+      throw const AppException('Google sign-in is unavailable offline.');
+    }
+    if (!firebase.supportsGoogleSignIn) {
+      throw const AppException(
+        'Google sign-in is currently available on the web app.',
+      );
+    }
+
+    final result = await firebase.signInWithGoogle();
+    if (!result.success) {
+      if (result.errorCode == 'popup-closed-by-user' ||
+          result.errorCode == 'cancelled') {
+        throw const AppException('Google sign-in was cancelled.');
+      }
+      throw AppException(
+        result.message?.isNotEmpty == true
+            ? 'Google sign-in failed: ${result.message}'
+            : 'Google sign-in failed. Please try again.',
+      );
+    }
+
+    final uid = result.uid!;
+    final email = (firebase.currentEmail ?? '').trim().toLowerCase();
+    final displayName = (firebase.currentDisplayName ?? '').trim();
+    if (email.isEmpty) {
+      await firebase.signOut();
+      throw const AppException(
+        'Google did not share an email address for this account.',
+      );
+    }
+
+    // Prefer the shared profile, then fall back to the local mirror.
+    Map<String, Object?>? remote;
+    final api = _remote;
+    if (api != null && api.isConfigured) {
+      try {
+        remote = await api
+            .fetch(entityType: 'user', entityId: uid)
+            .timeout(const Duration(seconds: 8));
+        remote ??= await api
+            .fetchWhere(entityType: 'user', field: 'firebase_uid', value: uid)
+            .timeout(const Duration(seconds: 8));
+        remote ??= await api
+            .fetchWhere(entityType: 'user', field: 'email', value: email)
+            .timeout(const Duration(seconds: 8));
+      } catch (_) {
+        // Offline or rules blocked the lookup; the local mirror still decides.
+      }
+    }
+
+    final remoteUid = remote?['firebase_uid'] as String?;
+    if (remoteUid != null && remoteUid.isNotEmpty && remoteUid != uid) {
+      await firebase.signOut();
+      throw const AppException(
+        'This email is already linked to another sign-in method. '
+        'Sign in with your password instead.',
+      );
+    }
+
+    final localRows = await _db.db.query(
+      'users',
+      where: 'firebase_uid = ? OR email = ?',
+      whereArgs: [uid, email],
+      limit: 1,
+    );
+    final local = localRows.isEmpty ? null : localRows.first;
+    final localUid = local?['firebase_uid'] as String?;
+    if (localUid != null && localUid.isNotEmpty && localUid != uid) {
+      await firebase.signOut();
+      throw const AppException(
+        'This email is already linked to another sign-in method. '
+        'Sign in with your password instead.',
+      );
+    }
+
+    final role = UserRole.parse(
+      (remote?['role'] as String?) ?? (local?['role'] as String?),
+    );
+    final status = AccountStatus.parse(
+      (remote?['status'] as String?) ?? (local?['status'] as String?),
+    );
+    if (!status.canSignIn) {
+      await firebase.signOut();
+      throw const AppException(
+        'This account is suspended. Contact the Donify administrator.',
+      );
+    }
+
+    final now = DateTime.now();
+    final nowIso = serializeDate(now);
+    final userId =
+        (remote?['id'] as String?) ?? (local?['id'] as String?) ?? uid;
+    final remoteName = (remote?['name'] as String?)?.trim();
+    final name = remoteName != null && remoteName.isNotEmpty
+        ? remoteName
+        : (displayName.isNotEmpty ? displayName : email.split('@').first);
+
+    if (local == null) {
+      // Google-only accounts never use the password field. Store an unusable
+      // random credential so the NOT NULL columns stay valid and password
+      // login cannot succeed by guessing.
+      final salt = generateSalt();
+      final hash = await hashPasswordInBackground(
+        'google-$uid-${_db.newId()}',
+        salt,
+        currentPasswordIterations,
+      );
+      await _db.db.insert('users', {
+        'id': userId,
+        'name': name,
+        'email': email,
+        'password_hash': hash,
+        'password_salt': salt,
+        'password_iterations': currentPasswordIterations,
+        'failed_attempts': 0,
+        'locked_until': null,
+        'recovery_question': null,
+        'recovery_answer_hash': null,
+        'recovery_answer_salt': null,
+        'role': role.name,
+        'firebase_uid': uid,
+        'ngo_id': remote?['ngo_id'],
+        'phone': remote?['phone'],
+        'address': remote?['address'],
+        'lat': remote?['lat'],
+        'lng': remote?['lng'],
+        'status': status.name,
+        'created_at': remote?['created_at'] ?? nowIso,
+        'updated_at': nowIso,
+      });
+    } else {
+      await _db.db.update(
+        'users',
+        {
+          'name': name,
+          'email': email,
+          'firebase_uid': uid,
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: [userId],
+      );
+    }
+
+    await _enqueueUserSync(userId);
+    await _createSession(userId);
+    await _db.recordAudit(
+      actorId: userId,
+      action: 'auth.login.google',
+      entityType: 'user',
+      entityId: userId,
+    );
+    _db.notifyChanged();
+
+    final created = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (created.isEmpty) {
+      throw const AppException('Could not finish Google sign-in.');
+    }
+    return AppUser.fromMap(created.first);
+  }
+
   /// Creates a local mirror the first time an account signs in on a device
   /// that has not seen its Firestore profile yet.
   Future<AppUser?> _adoptRemoteAccount({
