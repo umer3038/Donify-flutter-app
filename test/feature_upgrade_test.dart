@@ -83,6 +83,7 @@ void main() {
       expect(updated!.quantityFulfilled, 2);
       expect(updated.remaining, 8);
       expect(updated.status, DonationStatus.matched);
+      expect(updated.statusLabel, 'Partially fulfilled');
       expect(updated.handoffExpiresAt, isNull);
       expect(
         (await requestRow('req-food'))['status'],
@@ -156,6 +157,47 @@ void main() {
       );
     },
   );
+
+  test('reaching 100 points levels the donor up and notifies them', () async {
+    await database.db.update(
+      'users',
+      {'points': 90, 'level': 1},
+      where: 'id = ?',
+      whereArgs: ['user-sarah'],
+    );
+
+    final donation = await donations.createDonation(
+      donorId: 'user-sarah',
+      title: 'One warm jacket',
+      category: ItemCategory.clothing,
+      description: 'Clean adult jacket.',
+      quantity: 1,
+      unit: 'jacket',
+      pickupAddress: '12 Green Street, Downtown',
+      lat: 5.6037,
+      lng: -0.1870,
+      actorId: 'user-sarah',
+    );
+    await donations.acceptMatch(
+      donationId: donation.id,
+      matchId: await storedMatchId(donation.id, 'req-jackets'),
+      actorId: 'user-sarah',
+    );
+    await donations.completeDonation(
+      donationId: donation.id,
+      actorId: 'user-grace',
+    );
+
+    final donor = await donorRow('user-sarah');
+    expect((donor['points'] as num).toInt(), 100);
+    expect((donor['level'] as num).toInt(), 2);
+
+    final items = await notifications.listForUser('user-sarah');
+    expect(
+      items.any((item) => item.title == 'Level up! You reached Level 2'),
+      isTrue,
+    );
+  });
 
   test(
     'completed donations from another device backfill points once',

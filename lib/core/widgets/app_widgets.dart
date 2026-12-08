@@ -266,7 +266,7 @@ class DonationTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             StatusPill(
-              label: donation.status.label,
+              label: donation.statusLabel,
               color: colorForDonationStatus(context, donation.status),
               background: backgroundForDonationStatus(context, donation.status),
             ),

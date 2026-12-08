@@ -289,7 +289,7 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                     ),
                   ),
                   StatusPill(
-                    label: donation.status.label,
+                    label: donation.statusLabel,
                     color: colorForDonationStatus(context, donation.status),
                     background: backgroundForDonationStatus(
                       context,

@@ -64,6 +64,12 @@ class Donation {
   bool get isPartiallyFulfilled =>
       quantityFulfilled > 0 && quantityFulfilled < quantity;
 
+  /// Human-readable status that surfaces partial allocations without adding a
+  /// new stored lifecycle state.
+  String get statusLabel => isPartiallyFulfilled && status.isOpen
+      ? 'Partially fulfilled'
+      : status.label;
+
   bool get isScheduled =>
       source == DonationSource.scheduled ||
       source == DonationSource.autoRule ||

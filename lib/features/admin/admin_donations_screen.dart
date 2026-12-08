@@ -332,7 +332,7 @@ class _AdminDonationCard extends StatelessWidget {
                   ),
                 ),
                 StatusPill(
-                  label: donation.status.label,
+                  label: donation.statusLabel,
                   color: colorForDonationStatus(context, donation.status),
                   background: backgroundForDonationStatus(
                     context,
