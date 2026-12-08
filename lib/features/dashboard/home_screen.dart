@@ -35,13 +35,15 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return user.isNgo ? _NgoHome(user: user) : _DonorHome(
-      user: user,
-      onDonate: onDonate,
-      onOpenSchedules: onOpenSchedules,
-      onOpenNgos: onOpenNgos,
-      onOpenHistory: onOpenHistory,
-    );
+    return user.isNgo
+        ? _NgoHome(user: user)
+        : _DonorHome(
+            user: user,
+            onDonate: onDonate,
+            onOpenSchedules: onOpenSchedules,
+            onOpenNgos: onOpenNgos,
+            onOpenHistory: onOpenHistory,
+          );
   }
 }
 
@@ -64,7 +66,9 @@ class _DonorHome extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final donationsAsync = ref.watch(donorDonationsProvider(user.id));
     final donations = donationsAsync.asData?.value ?? const <DonationView>[];
-    final schedules = ref.watch(donorSchedulesProvider(user.id)).asData?.value ?? const <DonationSchedule>[];
+    final schedules =
+        ref.watch(donorSchedulesProvider(user.id)).asData?.value ??
+        const <DonationSchedule>[];
     final requestsAsync = ref.watch(openRequestsProvider);
     final requests = requestsAsync.asData?.value ?? const [];
     final ngosAsync = ref.watch(verifiedNgosProvider);
@@ -90,7 +94,8 @@ class _DonorHome extends ConsumerWidget {
     final activeSchedules = schedules.where((s) => s.isActive).toList()
       ..sort((a, b) => a.nextRunAt.compareTo(b.nextRunAt));
     final nextSchedule = activeSchedules.isEmpty ? null : activeSchedules.first;
-    final level = 1 + (completed ~/ 3);
+    final level = user.computedLevel;
+    final points = user.points;
 
     return RefreshIndicator(
       onRefresh: () async => ref.invalidate(openRequestsProvider),
@@ -102,7 +107,7 @@ class _DonorHome extends ConsumerWidget {
             child: _WelcomeCard(
               name: user.name,
               subtitle: 'Your kindness makes a difference 💚',
-              badge: 'Level $level Community Helper',
+              badge: 'Level $level · $points points',
               isNgo: false,
             ),
           ),
@@ -145,7 +150,10 @@ class _DonorHome extends ConsumerWidget {
                 onTap: onOpenSchedules,
                 leading: CircleAvatar(
                   backgroundColor: context.palette.primarySoft,
-                  child: Icon(Icons.event_repeat, color: context.palette.primary),
+                  child: Icon(
+                    Icons.event_repeat,
+                    color: context.palette.primary,
+                  ),
                 ),
                 title: Text(
                   nextSchedule.title,
@@ -183,8 +191,7 @@ class _DonorHome extends ConsumerWidget {
               child: EmptyState(
                 icon: Icons.volunteer_activism_outlined,
                 title: 'No active donation',
-                message:
-                    'Post what you can give and we will match it with a verified NGO requesting it.',
+                message: 'Post what you can give and we will match it with a verified NGO requesting it.',
                 actionLabel: 'Post a donation',
                 onAction: () => onDonate(),
               ),
@@ -212,19 +219,21 @@ class _DonorHome extends ConsumerWidget {
               ),
             )
           else
-            ...requests.take(2).map(
-              (view) => RequestTile(
-                view: view,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => DonationComposerScreen(
-                      user: user,
-                      initialNgoId: view.ngo.id,
+            ...requests
+                .take(2)
+                .map(
+                  (view) => RequestTile(
+                    view: view,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => DonationComposerScreen(
+                          user: user,
+                          initialNgoId: view.ngo.id,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: () => onDonate(),
@@ -234,14 +243,21 @@ class _DonorHome extends ConsumerWidget {
           const SizedBox(height: 18),
           Row(
             children: [
-              Icon(Icons.verified_outlined, size: 16, color: context.palette.textLight),
+              Icon(
+                Icons.verified_outlined,
+                size: 16,
+                color: context.palette.textLight,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   ngosAsync.hasValue
                       ? '${ngos.length} verified NGOs are active on Donify near you.'
                       : 'Checking for verified NGOs near you…',
-                  style: TextStyle(color: context.palette.textLight, fontSize: 11),
+                  style: TextStyle(
+                    color: context.palette.textLight,
+                    fontSize: 11,
+                  ),
                 ),
               ),
             ],
@@ -258,10 +274,8 @@ class _DonorHome extends ConsumerWidget {
   ) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => DonationDetailScreen(
-          donationId: donationId,
-          user: user,
-        ),
+        builder: (_) =>
+            DonationDetailScreen(donationId: donationId, user: user),
       ),
     );
   }
@@ -276,11 +290,17 @@ class _NgoHome extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ngoId = user.ngoId;
     if (ngoId == null) {
-      return const Center(child: Text('No NGO profile linked to this account.'));
+      return const Center(
+        child: Text('No NGO profile linked to this account.'),
+      );
     }
 
-    final requests = ref.watch(ngoRequestsProvider(ngoId)).asData?.value ?? const <NgoRequestView>[];
-    final donations = ref.watch(ngoDonationsProvider(ngoId)).asData?.value ?? const <DonationView>[];
+    final requests =
+        ref.watch(ngoRequestsProvider(ngoId)).asData?.value ??
+        const <NgoRequestView>[];
+    final donations =
+        ref.watch(ngoDonationsProvider(ngoId)).asData?.value ??
+        const <DonationView>[];
     final ngo = ref.watch(ngoProvider(ngoId)).asData?.value;
     final openRequests = requests.where((view) => view.request.isOpen).toList();
     final incoming = donations
@@ -304,7 +324,9 @@ class _NgoHome extends ConsumerWidget {
               child: _SummaryCard(
                 title: 'Open requests',
                 value: '${openRequests.length}',
-                detail: openRequests.isEmpty ? 'All needs covered' : 'Awaiting donors',
+                detail: openRequests.isEmpty
+                    ? 'All needs covered'
+                    : 'Awaiting donors',
                 icon: Icons.campaign_outlined,
               ),
             ),
@@ -324,7 +346,9 @@ class _NgoHome extends ConsumerWidget {
           title: 'Active campaign',
           action: 'Manage',
           onAction: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => NgoRequestsScreen(user: user, showAppBar: true)),
+            MaterialPageRoute(
+              builder: (_) => NgoRequestsScreen(user: user, showAppBar: true),
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -337,23 +361,32 @@ class _NgoHome extends ConsumerWidget {
               actionLabel: 'Create a request',
               onAction: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => NgoRequestsScreen(user: user, showAppBar: true),
+                  builder: (_) =>
+                      NgoRequestsScreen(user: user, showAppBar: true),
                 ),
               ),
             ),
           )
         else
-          _ActiveNeedCard(view: activeRequest, onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => NgoRequestsScreen(user: user, showAppBar: true)),
-            );
-          }),
+          _ActiveNeedCard(
+            view: activeRequest,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      NgoRequestsScreen(user: user, showAppBar: true),
+                ),
+              );
+            },
+          ),
         const SizedBox(height: 20),
         SectionHeading(
           title: 'Campaign Feed',
           action: 'View all',
           onAction: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => NgoRequestsScreen(user: user, showAppBar: true)),
+            MaterialPageRoute(
+              builder: (_) => NgoRequestsScreen(user: user, showAppBar: true),
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -363,51 +396,64 @@ class _NgoHome extends ConsumerWidget {
             style: TextStyle(color: context.palette.textLight, fontSize: 12),
           )
         else
-          ...openRequests.take(3).map(
-            (view) => Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: backgroundForUrgency(context, view.request.urgency),
-                  child: Icon(
-                    iconForCategory(view.request.category),
-                    color: colorForUrgency(context, view.request.urgency),
+          ...openRequests
+              .take(3)
+              .map(
+                (view) => Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: backgroundForUrgency(
+                        context,
+                        view.request.urgency,
+                      ),
+                      child: Icon(
+                        iconForCategory(view.request.category),
+                        color: colorForUrgency(context, view.request.urgency),
+                      ),
+                    ),
+                    title: Text(
+                      view.request.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${view.request.remaining} ${view.request.unit} still needed · '
+                      '${formatRelative(view.request.neededBy)}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: StatusPill(
+                      label: view.request.urgency.label,
+                      color: colorForUrgency(context, view.request.urgency),
+                      background: backgroundForUrgency(
+                        context,
+                        view.request.urgency,
+                      ),
+                    ),
                   ),
                 ),
-                title: Text(
-                  view.request.title,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                ),
-                subtitle: Text(
-                  '${view.request.remaining} ${view.request.unit} still needed · '
-                  '${formatRelative(view.request.neededBy)}',
-                  style: const TextStyle(fontSize: 11),
-                ),
-                trailing: StatusPill(
-                  label: view.request.urgency.label,
-                  color: colorForUrgency(context, view.request.urgency),
-                  background: backgroundForUrgency(context, view.request.urgency),
-                ),
               ),
-            ),
-          ),
         const SizedBox(height: 12),
         if (donations.isNotEmpty) ...[
           const SectionHeading(title: 'Recent donations received'),
           const SizedBox(height: 8),
-          ...donations.take(2).map(
-            (view) => DonationTile(
-              view: view,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => DonationDetailScreen(
-                    donationId: view.donation.id,
-                    user: user,
+          ...donations
+              .take(2)
+              .map(
+                (view) => DonationTile(
+                  view: view,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => DonationDetailScreen(
+                        donationId: view.donation.id,
+                        user: user,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
         ],
       ],
     );
@@ -609,7 +655,10 @@ class _ActiveNeedCard extends StatelessWidget {
               Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: backgroundForUrgency(context, request.urgency),
+                    backgroundColor: backgroundForUrgency(
+                      context,
+                      request.urgency,
+                    ),
                     child: Icon(
                       iconForCategory(request.category),
                       color: colorForUrgency(context, request.urgency),
@@ -635,7 +684,10 @@ class _ActiveNeedCard extends StatelessWidget {
                 children: [
                   Text(
                     '${request.quantityFulfilled} of ${request.quantityRequested} ${request.unit}',
-                    style: TextStyle(fontSize: 11, color: context.palette.textLight),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: context.palette.textLight,
+                    ),
                   ),
                   Text(
                     '${request.remaining} remaining',
@@ -662,7 +714,10 @@ class _ActiveNeedCard extends StatelessWidget {
                 request.neededBy == null
                     ? 'No deadline set'
                     : 'Needed by ${formatDate(request.neededBy)}',
-                style: TextStyle(color: context.palette.textLight, fontSize: 11),
+                style: TextStyle(
+                  color: context.palette.textLight,
+                  fontSize: 11,
+                ),
               ),
             ],
           ),

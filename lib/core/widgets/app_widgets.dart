@@ -61,16 +61,15 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final content = Padding(
-      padding: padding ?? EdgeInsets.zero,
-      child: child,
-    );
+    final content = Padding(padding: padding ?? EdgeInsets.zero, child: child);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: highlight ? palette.primarySoft : palette.surface,
         borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
-          color: highlight ? palette.primary.withValues(alpha: 0.28) : palette.border,
+          color: highlight
+              ? palette.primary.withValues(alpha: 0.28)
+              : palette.border,
         ),
         boxShadow: [
           BoxShadow(
@@ -84,9 +83,7 @@ class AppCard extends StatelessWidget {
         type: MaterialType.transparency,
         borderRadius: BorderRadius.circular(AppRadius.lg),
         clipBehavior: Clip.antiAlias,
-        child: onTap == null
-            ? content
-            : InkWell(onTap: onTap, child: content),
+        child: onTap == null ? content : InkWell(onTap: onTap, child: content),
       ),
     );
   }
@@ -136,10 +133,7 @@ class SectionHeading extends StatelessWidget {
           ),
         ),
         if (action != null)
-          TextButton(
-            onPressed: onAction ?? () {},
-            child: Text(action!),
-          ),
+          TextButton(onPressed: onAction ?? () {}, child: Text(action!)),
       ],
     );
   }
@@ -218,7 +212,10 @@ class DonationTile extends StatelessWidget {
     final donation = view.donation;
     final subtitle = [
       view.ngoName ?? 'Awaiting NGO match',
-      quantityLabel(donation.quantity, donation.unit),
+      donation.quantityFulfilled > 0
+          ? '${donation.quantityFulfilled}/${donation.quantity} matched · '
+                '${donation.remaining} left'
+          : quantityLabel(donation.quantity, donation.unit),
       formatRelative(donation.createdAt),
     ].join(' · ');
 
@@ -451,10 +448,7 @@ class PageHeader extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                style: context.text.headlineMedium,
-              ),
+              Text(title, style: context.text.headlineMedium),
               if (subtitle != null) ...[
                 const SizedBox(height: 3),
                 Text(
@@ -469,10 +463,7 @@ class PageHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (actions != null) ...[
-          const SizedBox(width: 8),
-          ...actions!,
-        ],
+        if (actions != null) ...[const SizedBox(width: 8), ...actions!],
       ],
     );
   }
@@ -534,7 +525,11 @@ class MetricTile extends StatelessWidget {
                 child: Icon(icon, size: 18, color: color),
               ),
               const Spacer(),
-              Icon(Icons.arrow_outward_rounded, size: 15, color: palette.textLight),
+              Icon(
+                Icons.arrow_outward_rounded,
+                size: 15,
+                color: palette.textLight,
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -714,9 +709,7 @@ class SkeletonCard extends StatelessWidget {
 }
 
 void showMessage(BuildContext context, String message) {
-  ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
 void showError(BuildContext context, Object error) {

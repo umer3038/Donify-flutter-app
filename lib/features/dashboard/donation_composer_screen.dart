@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/pickup_location_field.dart';
 import '../../domain/models/match.dart';
 import '../../domain/models/ngo_request.dart';
 import '../../domain/models/user.dart';
@@ -41,6 +42,8 @@ class _DonationComposerScreenState
   String? _preferredNgoId;
   String _condition = 'Good';
   bool _saving = false;
+  double? _lat;
+  double? _lng;
 
   bool _scheduleEnabled = false;
   ScheduleRecurrence _recurrence = ScheduleRecurrence.weekly;
@@ -56,6 +59,8 @@ class _DonationComposerScreenState
     _category = widget.initialCategory ?? ItemCategory.food;
     _preferredNgoId = widget.initialNgoId;
     _addressCtrl.text = widget.user.address ?? '';
+    _lat = widget.user.lat;
+    _lng = widget.user.lng;
   }
 
   @override
@@ -76,9 +81,26 @@ class _DonationComposerScreenState
     description: _descriptionCtrl.text,
     quantity: _quantity,
     unit: _unitCtrl.text,
-    lat: widget.user.lat,
-    lng: widget.user.lng,
+    lat: _lat,
+    lng: _lng,
   );
+
+  /// Best-effort geocode for an address typed without using GPS or search.
+  Future<void> _ensureCoordinates() async {
+    if (_lat != null && _lng != null) return;
+    final address = _addressCtrl.text.trim();
+    if (address.length < 3) return;
+    try {
+      final results = await ref.read(locationServiceProvider).search(address);
+      if (results.isNotEmpty) {
+        _lat = results.first.lat;
+        _lng = results.first.lng;
+      }
+    } catch (_) {
+      // Coordinates are optional: the donation is still saved with its
+      // readable address.
+    }
+  }
 
   Future<void> _save() async {
     if (_titleCtrl.text.trim().isEmpty) {
@@ -92,6 +114,7 @@ class _DonationComposerScreenState
 
     setState(() => _saving = true);
     try {
+      await _ensureCoordinates();
       if (_scheduleEnabled) {
         final schedule = await ref
             .read(scheduleRepositoryProvider)
@@ -106,7 +129,8 @@ class _DonationComposerScreenState
               recurrence: _recurrence,
               timeMinutes: _time.hour * 60 + _time.minute,
               startsOn: _startDate,
-              daysOfWeek: _recurrence == ScheduleRecurrence.weekly ||
+              daysOfWeek:
+                  _recurrence == ScheduleRecurrence.weekly ||
                       _recurrence == ScheduleRecurrence.biweekly
                   ? _days.toList()
                   : const [],
@@ -116,8 +140,8 @@ class _DonationComposerScreenState
               autoMatch: _autoMatch,
               autoQueue: _autoQueue,
               preferredNgoId: _preferredNgoId,
-              lat: widget.user.lat,
-              lng: widget.user.lng,
+              lat: _lat,
+              lng: _lng,
             );
         if (!mounted) return;
         Navigator.of(context).pop();
@@ -139,8 +163,8 @@ class _DonationComposerScreenState
             unit: _unitCtrl.text,
             pickupAddress: _addressCtrl.text,
             condition: _condition,
-            lat: widget.user.lat,
-            lng: widget.user.lng,
+            lat: _lat,
+            lng: _lng,
             status: DonationStatus.queued,
             preferredNgoId: _preferredNgoId,
             actorId: widget.user.id,
@@ -148,10 +172,8 @@ class _DonationComposerScreenState
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => DonationDetailScreen(
-            donationId: donation.id,
-            user: widget.user,
-          ),
+          builder: (_) =>
+              DonationDetailScreen(donationId: donation.id, user: widget.user),
         ),
       );
     } catch (error) {
@@ -268,13 +290,14 @@ class _DonationComposerScreenState
             },
           ),
           const SizedBox(height: 14),
-          TextField(
+          PickupLocationField(
             controller: _addressCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Pickup location',
-              prefixIcon: Icon(Icons.location_on_outlined),
-              hintText: 'Where should the NGO collect it?',
-            ),
+            initialLat: widget.user.lat,
+            initialLng: widget.user.lng,
+            onCoordinatesChanged: (lat, lng) => setState(() {
+              _lat = lat;
+              _lng = lng;
+            }),
           ),
           const SizedBox(height: 22),
           _MatchPreview(
@@ -313,8 +336,7 @@ class _DonationComposerScreenState
               time: _time,
               autoMatch: _autoMatch,
               autoQueue: _autoQueue,
-              onRecurrence: (value) =>
-                  setState(() => _recurrence = value),
+              onRecurrence: (value) => setState(() => _recurrence = value),
               onDay: (day) => setState(() {
                 if (_days.contains(day) && _days.length > 1) {
                   _days.remove(day);
@@ -347,9 +369,7 @@ class _DonationComposerScreenState
                           ? Icons.event_available
                           : Icons.send_outlined,
                     ),
-              label: Text(
-                _scheduleEnabled ? 'Save schedule' : 'Post donation',
-              ),
+              label: Text(_scheduleEnabled ? 'Save schedule' : 'Post donation'),
             ),
           ),
           const SizedBox(height: 12),
@@ -406,7 +426,10 @@ class _MatchPreview extends StatelessWidget {
                 child: Text(
                   'No verified NGO is currently requesting ${category.label.toLowerCase()}. '
                   'You can still post it and we will match it as soon as a request appears.',
-                  style: TextStyle(fontSize: 11, color: context.palette.textLight),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: context.palette.textLight,
+                  ),
                 ),
               ),
             ],
@@ -419,11 +442,12 @@ class _MatchPreview extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'These NGOs are currently requesting ${category.label}',
+          'Smart matches for ${category.label}',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 4),
         Text(
+          'Ranked offline by urgency, quantity coverage and distance. '
           'Tap a match to make it your preferred NGO.',
           style: TextStyle(fontSize: 11, color: context.palette.textLight),
         ),
@@ -479,10 +503,7 @@ class _ScheduleFields extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Repeat',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
+            const Text('Repeat', style: TextStyle(fontWeight: FontWeight.w700)),
             SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -500,10 +521,7 @@ class _ScheduleFields extends StatelessWidget {
             if (recurrence == ScheduleRecurrence.weekly ||
                 recurrence == ScheduleRecurrence.biweekly) ...[
               const SizedBox(height: 12),
-              const Text(
-                'Days',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+              const Text('Days', style: TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,

@@ -11,6 +11,9 @@ class Ngo {
     required this.address,
     required this.contactEmail,
     required this.active,
+    this.phone,
+    this.registrationNumber,
+    this.photoUrl,
     this.lat,
     this.lng,
     this.createdAt,
@@ -25,6 +28,9 @@ class Ngo {
   final String address;
   final String contactEmail;
   final bool active;
+  final String? phone;
+  final String? registrationNumber;
+  final String? photoUrl;
   final double? lat;
   final double? lng;
   final DateTime? createdAt;
@@ -44,6 +50,9 @@ class Ngo {
     address: (map['address'] as String?) ?? '',
     contactEmail: (map['contact_email'] as String?) ?? '',
     active: (map['active'] as int? ?? 1) == 1,
+    phone: map['phone'] as String?,
+    registrationNumber: map['registration_number'] as String?,
+    photoUrl: map['photo_url'] as String?,
     lat: (map['lat'] as num?)?.toDouble(),
     lng: (map['lng'] as num?)?.toDouble(),
     createdAt: parseDate(map['created_at']),
@@ -59,6 +68,9 @@ class Ngo {
     'address': address,
     'contact_email': contactEmail,
     'active': active ? 1 : 0,
+    'phone': phone,
+    'registration_number': registrationNumber,
+    'photo_url': photoUrl,
     'lat': lat,
     'lng': lng,
     'created_at': serializeDate(createdAt),
@@ -73,6 +85,9 @@ class Ngo {
     String? address,
     String? contactEmail,
     bool? active,
+    String? phone,
+    String? registrationNumber,
+    String? photoUrl,
     double? lat,
     double? lng,
   }) => Ngo(
@@ -84,6 +99,9 @@ class Ngo {
     address: address ?? this.address,
     contactEmail: contactEmail ?? this.contactEmail,
     active: active ?? this.active,
+    phone: phone ?? this.phone,
+    registrationNumber: registrationNumber ?? this.registrationNumber,
+    photoUrl: photoUrl ?? this.photoUrl,
     lat: lat ?? this.lat,
     lng: lng ?? this.lng,
     createdAt: createdAt,

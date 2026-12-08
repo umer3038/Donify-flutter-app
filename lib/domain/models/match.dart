@@ -13,6 +13,7 @@ class ScoredMatch {
     this.distanceKm,
     this.storedId,
     this.status = MatchStatus.suggested,
+    this.allocatedQuantity = 0,
   });
 
   final NgoRequest request;
@@ -22,10 +23,15 @@ class ScoredMatch {
   final double? distanceKm;
   final String? storedId;
   final MatchStatus status;
+  final int allocatedQuantity;
 
   int get scorePercent => (score * 100).round();
 
-  ScoredMatch copyWith({String? storedId, MatchStatus? status}) => ScoredMatch(
+  ScoredMatch copyWith({
+    String? storedId,
+    MatchStatus? status,
+    int? allocatedQuantity,
+  }) => ScoredMatch(
     request: request,
     ngo: ngo,
     score: score,
@@ -33,6 +39,7 @@ class ScoredMatch {
     distanceKm: distanceKm,
     storedId: storedId ?? this.storedId,
     status: status ?? this.status,
+    allocatedQuantity: allocatedQuantity ?? this.allocatedQuantity,
   );
 }
 
@@ -46,6 +53,7 @@ class StoredMatch {
     required this.score,
     required this.reasons,
     required this.status,
+    this.quantity = 0,
     this.createdAt,
     this.updatedAt,
   });
@@ -57,6 +65,9 @@ class StoredMatch {
   final double score;
   final List<String> reasons;
   final MatchStatus status;
+
+  /// Quantity this match reserved on the NGO request.
+  final int quantity;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -71,6 +82,7 @@ class StoredMatch {
         .where((reason) => reason.trim().isNotEmpty)
         .toList(),
     status: MatchStatus.parse(map['status'] as String?),
+    quantity: (map['quantity'] as num?)?.toInt() ?? 0,
     createdAt: parseDate(map['created_at']),
     updatedAt: parseDate(map['updated_at']) ?? parseDate(map['created_at']),
   );
@@ -82,6 +94,7 @@ class StoredMatch {
     'ngo_id': ngoId,
     'score': score,
     'reasons': reasons.join('||'),
+    'quantity': quantity,
     'status': status.name,
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt ?? createdAt),
@@ -108,4 +121,3 @@ class DonationDraft {
   final double? lat;
   final double? lng;
 }
-

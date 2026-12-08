@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/pickup_location_field.dart';
 import '../../domain/models/cooldown.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
@@ -19,16 +20,26 @@ class RequestDonationScreen extends ConsumerStatefulWidget {
       _RequestDonationScreenState();
 }
 
-class _RequestDonationScreenState
-    extends ConsumerState<RequestDonationScreen> {
+class _RequestDonationScreenState extends ConsumerState<RequestDonationScreen> {
   final _titleCtrl = TextEditingController();
   final _quantityCtrl = TextEditingController(text: '10');
   final _unitCtrl = TextEditingController(text: 'items');
   final _descriptionCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
   ItemCategory _category = ItemCategory.food;
   Urgency _urgency = Urgency.normal;
   DateTime? _neededBy;
   bool _saving = false;
+  double? _lat;
+  double? _lng;
+
+  @override
+  void initState() {
+    super.initState();
+    _addressCtrl.text = widget.user.address ?? '';
+    _lat = widget.user.lat;
+    _lng = widget.user.lng;
+  }
 
   @override
   void dispose() {
@@ -36,7 +47,23 @@ class _RequestDonationScreenState
     _quantityCtrl.dispose();
     _unitCtrl.dispose();
     _descriptionCtrl.dispose();
+    _addressCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _ensureCoordinates() async {
+    if (_lat != null && _lng != null) return;
+    final address = _addressCtrl.text.trim();
+    if (address.length < 3) return;
+    try {
+      final results = await ref.read(locationServiceProvider).search(address);
+      if (results.isNotEmpty) {
+        _lat = results.first.lat;
+        _lng = results.first.lng;
+      }
+    } catch (_) {
+      // The readable address is still saved if geocoding is unavailable.
+    }
   }
 
   Future<void> _submit() async {
@@ -57,6 +84,7 @@ class _RequestDonationScreenState
 
     setState(() => _saving = true);
     try {
+      await _ensureCoordinates();
       await ref
           .read(ngoRepositoryProvider)
           .createRequest(
@@ -68,6 +96,9 @@ class _RequestDonationScreenState
             unit: _unitCtrl.text,
             urgency: _urgency,
             neededBy: _neededBy,
+            pickupAddress: _addressCtrl.text,
+            lat: _lat,
+            lng: _lng,
             actorId: widget.user.id,
           );
       if (!mounted) return;
@@ -181,9 +212,9 @@ class _RequestDonationScreenState
                   Expanded(
                     child: Text(
                       '${_category.label} requests are paused until '
-                      '${formatTime(categoryCooldown.expiresAt)} after your '
-                      'last completed request. Choose another category or '
-                      'come back later.',
+                      '${formatTime(categoryCooldown.expiresAt)} because a '
+                      '${_category.label.toLowerCase()} request was recently '
+                      'accepted. Choose another category or come back later.',
                       style: TextStyle(
                         fontSize: 11,
                         height: 1.4,
@@ -244,6 +275,18 @@ class _RequestDonationScreenState
                 _neededBy == null ? 'Select a date' : formatDate(_neededBy),
               ),
             ),
+          ),
+          const SizedBox(height: 14),
+          PickupLocationField(
+            controller: _addressCtrl,
+            initialLat: widget.user.lat,
+            initialLng: widget.user.lng,
+            label: 'Collection location',
+            hint: 'Where should donors bring the items?',
+            onCoordinatesChanged: (lat, lng) => setState(() {
+              _lat = lat;
+              _lng = lng;
+            }),
           ),
           const SizedBox(height: 14),
           TextField(

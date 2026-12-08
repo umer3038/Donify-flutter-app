@@ -9,6 +9,7 @@ import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../core/ui_helpers.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/cancel_reason_dialog.dart';
 import '../../domain/models/donation.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
@@ -82,10 +83,7 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
   Future<void> _startTransit() => _run(
     () => ref
         .read(donationRepositoryProvider)
-        .markInTransit(
-          donationId: widget.donationId,
-          actorId: widget.user.id,
-        ),
+        .markInTransit(donationId: widget.donationId, actorId: widget.user.id),
     success: 'Drop-off started. The NGO has been notified.',
   );
 
@@ -150,21 +148,15 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
   }
 
   Future<void> _cancel() async {
-    final confirmed = await _confirm(
-      title: 'Cancel this donation?',
-      message:
-          'Any quantity reserved on the NGO request is released and the '
-          'donation stays in your history as cancelled.',
-      confirmLabel: 'Cancel donation',
-      destructive: true,
-    );
-    if (!confirmed) return;
+    final reason = await showCancelReasonDialog(context);
+    if (reason == null || !mounted) return;
     await _run(
       () => ref
           .read(donationRepositoryProvider)
           .cancelDonation(
             donationId: widget.donationId,
             actorId: widget.user.id,
+            reason: reason,
           ),
       success: 'Donation cancelled.',
     );
@@ -248,8 +240,10 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
         error: (error, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text('Could not load this donation.\n$error',
-                textAlign: TextAlign.center),
+            child: Text(
+              'Could not load this donation.\n$error',
+              textAlign: TextAlign.center,
+            ),
           ),
         ),
         data: (view) {
@@ -297,7 +291,10 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                   StatusPill(
                     label: donation.status.label,
                     color: colorForDonationStatus(context, donation.status),
-                    background: backgroundForDonationStatus(context, donation.status),
+                    background: backgroundForDonationStatus(
+                      context,
+                      donation.status,
+                    ),
                   ),
                 ],
               ),
@@ -357,8 +354,13 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                       _InfoRow(
                         icon: Icons.inventory_2_outlined,
                         title: 'Quantity',
-                        value:
-                            '${quantityLabel(donation.quantity, donation.unit)} · ${donation.condition}',
+                        value: donation.quantityFulfilled > 0
+                            ? '${donation.quantityFulfilled} of '
+                                  '${quantityLabel(donation.quantity, donation.unit)} '
+                                  'matched · ${donation.remaining} remaining · '
+                                  '${donation.condition}'
+                            : '${quantityLabel(donation.quantity, donation.unit)} · '
+                                  '${donation.condition}',
                       ),
                       if (!isDonor)
                         _InfoRow(
@@ -370,7 +372,8 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                         icon: Icons.verified_outlined,
                         title: 'Matched NGO',
                         value:
-                            view.ngoName ?? 'Not matched yet — choose a suggestion below',
+                            view.ngoName ??
+                            'Not matched yet — choose a suggestion below',
                       ),
                       if (view.requestTitle != null)
                         _InfoRow(
@@ -396,12 +399,25 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                         title: 'Category',
                         value: donation.category.label,
                       ),
+                      if (donation.cancelReason != null)
+                        _InfoRow(
+                          icon: Icons.cancel_outlined,
+                          title: 'Cancellation reason',
+                          value:
+                              '${donation.cancelReason!}'
+                              '${donation.cancelledAt == null ? '' : ' · ${formatDateTime(donation.cancelledAt)}'}',
+                        ),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 20),
-              ..._actionButtons(donation, isDonor: isDonor, isAssignedNgo: isAssignedNgo, isAdmin: isAdmin),
+              ..._actionButtons(
+                donation,
+                isDonor: isDonor,
+                isAssignedNgo: isAssignedNgo,
+                isAdmin: isAdmin,
+              ),
               if (accepted.isNotEmpty) ...[
                 const SectionHeading(title: 'Accepted match'),
                 const SizedBox(height: 8),
@@ -411,15 +427,14 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
               if (suggestions.isNotEmpty) ...[
                 SectionHeading(
                   title: accepted.isEmpty
-                      ? 'Matched NGOs requesting this'
+                      ? 'Smart NGO matches'
                       : 'Alternative matches',
+                  subtitle:
+                      'Rule-based ranking by category, urgency, quantity '
+                      'coverage and distance. Runs offline and shows why each '
+                      'NGO was suggested.',
                   action: 'Refresh',
                   onAction: _recompute,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Ranked by category, urgency, quantity coverage and distance.',
-                  style: TextStyle(color: context.palette.textLight, fontSize: 11),
                 ),
                 const SizedBox(height: 10),
                 for (final match in suggestions)
@@ -427,8 +442,7 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: MatchCard(
                       match: match,
-                      action:
-                          isDonor && donation.status.isAssignable
+                      action: isDonor && donation.status.isAssignable
                           ? FilledButton.icon(
                               onPressed: match.storedId == null || _busy
                                   ? null
@@ -444,8 +458,7 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                   child: EmptyState(
                     icon: Icons.search_off,
                     title: 'No matching request yet',
-                    message:
-                        'No verified NGO currently needs this item in range. Refresh later or adjust the donation.',
+                    message: 'No verified NGO currently needs this item in range. Refresh later or adjust the donation.',
                     actionLabel: 'Find matches',
                     onAction: _recompute,
                   ),
@@ -460,7 +473,10 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                     ),
                     leading: CircleAvatar(
                       backgroundColor: context.palette.primarySoft,
-                      child: Icon(Icons.mail_outline, color: context.palette.primary),
+                      child: Icon(
+                        Icons.mail_outline,
+                        color: context.palette.primary,
+                      ),
                     ),
                     title: Text(
                       ngo?.contactEmail ?? 'Contact ${view.ngoName}',
@@ -493,7 +509,10 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                     ),
                     leading: CircleAvatar(
                       backgroundColor: context.palette.primarySoft,
-                      child: Icon(Icons.mail_outline, color: context.palette.primary),
+                      child: Icon(
+                        Icons.mail_outline,
+                        color: context.palette.primary,
+                      ),
                     ),
                     title: Text(
                       view.donorEmail ?? 'Donor contact unavailable',
@@ -553,7 +572,10 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
               Text(
                 'This donation is stored on your device and queued for sync.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: context.palette.textLight),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: context.palette.textLight,
+                ),
               ),
             ],
           );
@@ -734,7 +756,10 @@ class _LifecycleTimeline extends StatelessWidget {
                   status == DonationStatus.cancelled
                       ? 'This donation was cancelled.'
                       : 'This donation expired before it was completed.',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],

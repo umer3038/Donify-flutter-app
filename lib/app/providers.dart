@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/enums.dart';
+import '../core/location_service.dart';
 import '../data/db/app_database.dart';
 import '../data/repositories/admin_repository.dart';
 import '../data/repositories/auth_repository.dart';
@@ -46,6 +47,10 @@ final matchingServiceProvider = Provider<MatchingService>(
   (ref) => const MatchingService(),
 );
 
+final locationServiceProvider = Provider<LocationService>(
+  (ref) => const LocationService(),
+);
+
 final ngoRepositoryProvider = Provider<NgoRepository>(
   (ref) => NgoRepository(ref.watch(databaseProvider)),
 );
@@ -69,9 +74,7 @@ final notificationRepositoryProvider = Provider<NotificationRepository>(
   (ref) => NotificationRepository(ref.watch(databaseProvider)),
 );
 
-final remoteApiProvider = Provider<RemoteApi>(
-  (ref) => const NoopRemoteApi(),
-);
+final remoteApiProvider = Provider<RemoteApi>((ref) => const NoopRemoteApi());
 
 final syncServiceProvider = Provider<SyncService>(
   (ref) => SyncService(
@@ -141,23 +144,19 @@ final allRequestsProvider = StreamProvider<List<NgoRequestView>>(
 
 final openRequestsByCategoryProvider =
     StreamProvider.family<List<NgoRequestView>, ItemCategory>(
-      (ref, category) => ref.watch(ngoRepositoryProvider).watchRequestViews(
-        openOnly: true,
-        category: category,
-      ),
+      (ref, category) => ref
+          .watch(ngoRepositoryProvider)
+          .watchRequestViews(openOnly: true, category: category),
     );
 
-final ngoRequestsProvider =
-    StreamProvider.family<List<NgoRequestView>, String>(
-      (ref, ngoId) => ref.watch(ngoRepositoryProvider).watchRequestViews(
-        ngoId: ngoId,
-      ),
-    );
+final ngoRequestsProvider = StreamProvider.family<List<NgoRequestView>, String>(
+  (ref, ngoId) =>
+      ref.watch(ngoRepositoryProvider).watchRequestViews(ngoId: ngoId),
+);
 
 final ngoCooldownsProvider =
     StreamProvider.family<List<CategoryCooldown>, String>(
-      (ref, ngoId) =>
-          ref.watch(databaseProvider).watchCooldowns(ngoId),
+      (ref, ngoId) => ref.watch(databaseProvider).watchCooldowns(ngoId),
     );
 
 // ---------------------------------------------------------------- Donations

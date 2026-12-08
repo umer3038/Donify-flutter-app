@@ -33,9 +33,6 @@ class _DonorImpact extends ConsumerWidget {
     final donations =
         ref.watch(donorDonationsProvider(user.id)).asData?.value ??
         const <DonationView>[];
-    final completed = donations
-        .where((view) => view.donation.status == DonationStatus.completed)
-        .toList();
     final items = donations
         .where(
           (view) =>
@@ -47,8 +44,8 @@ class _DonorImpact extends ConsumerWidget {
         .map((view) => view.donation.assignedNgoId)
         .whereType<String>()
         .toSet();
-    final level = 1 + (completed.length ~/ 3);
-    final progress = (completed.length % 3) / 3;
+    final level = user.computedLevel;
+    final progress = user.levelProgress;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 100),
@@ -70,7 +67,7 @@ class _DonorImpact extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Community Helper',
+                  '${user.points} donation points',
                   style: TextStyle(color: context.palette.textLight),
                 ),
                 const SizedBox(height: 4),
@@ -93,9 +90,8 @@ class _DonorImpact extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  level == 1 && completed.isEmpty
-                      ? 'Complete 3 donations to reach Level 2'
-                      : '${3 - (completed.length % 3)} more donations to reach Level ${level + 1}',
+                  '${user.pointsToNextLevel} more points to reach '
+                  'Level ${level + 1} (10 points per completed donation)',
                   style: TextStyle(
                     fontSize: 12,
                     color: context.palette.textLight,
@@ -233,17 +229,11 @@ class _NgoImpact extends ConsumerWidget {
         Row(
           children: [
             Expanded(
-              child: _ImpactMetric(
-                value: '$received',
-                label: 'Items received',
-              ),
+              child: _ImpactMetric(value: '$received', label: 'Items received'),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: _ImpactMetric(
-                value: '${donors.length}',
-                label: 'Donors',
-              ),
+              child: _ImpactMetric(value: '${donors.length}', label: 'Donors'),
             ),
             const SizedBox(width: 10),
             Expanded(

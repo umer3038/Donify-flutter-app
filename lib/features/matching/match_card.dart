@@ -141,6 +141,13 @@ class MatchCard extends StatelessWidget {
                     color: colorForUrgency(context, request.urgency),
                     background: backgroundForUrgency(context, request.urgency),
                   ),
+                  StatusPill(
+                    label:
+                        '${request.remaining} of '
+                        '${request.quantityRequested} ${request.unit} still needed',
+                    color: palette.primary,
+                    background: palette.primarySoft,
+                  ),
                   for (final reason in match.reasons.take(3))
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -153,19 +160,13 @@ class MatchCard extends StatelessWidget {
                       ),
                       child: Text(
                         reason,
-                        style: TextStyle(
-                          fontSize: 9,
-                          color: palette.textDark,
-                        ),
+                        style: TextStyle(fontSize: 9, color: palette.textDark),
                       ),
                     ),
                   if (request.neededBy != null)
                     Text(
                       'Needed ${formatRelative(request.neededBy)}',
-                      style: TextStyle(
-                        fontSize: 9,
-                        color: palette.textLight,
-                      ),
+                      style: TextStyle(fontSize: 9, color: palette.textLight),
                     ),
                 ],
               ),

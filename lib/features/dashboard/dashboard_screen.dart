@@ -10,6 +10,7 @@ import '../../styles/app_styles.dart';
 import '../auth/change_password_dialog.dart';
 import '../notifications/notifications_screen.dart';
 import 'donation_composer_screen.dart';
+import 'edit_profile_screen.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
 import 'impact_screen.dart';
@@ -30,21 +31,45 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   int _selectedIndex = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    final user = widget.user;
+    if (user.isDonor) {
+      Future.microtask(() async {
+        try {
+          await ref
+              .read(donationRepositoryProvider)
+              .reconcileDonorPoints(user.id);
+        } catch (_) {
+          // Points catch up on the next launch if this pass fails.
+        }
+      });
+    }
+  }
+
   bool get _isNgo => widget.user.isNgo;
+
+  AppUser get _user =>
+      ref.read(currentUserProvider).asData?.value ?? widget.user;
 
   void _openDonation({String? categoryId, String? ngoId}) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => DonationComposerScreen(
-          user: widget.user,
-          initialNgoId: ngoId,
-        ),
+        builder: (_) =>
+            DonationComposerScreen(user: _user, initialNgoId: ngoId),
       ),
     );
   }
 
+  Future<void> _openProfile() async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => EditProfileScreen(user: _user)));
+  }
+
   Future<void> _openRequest() async {
-    final ngoId = widget.user.ngoId;
+    final ngoId = _user.ngoId;
     if (ngoId == null) {
       showMessage(context, 'No NGO profile is linked to this account.');
       return;
@@ -66,9 +91,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       return;
     }
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => RequestDonationScreen(user: widget.user),
-      ),
+      MaterialPageRoute(builder: (_) => RequestDonationScreen(user: _user)),
     );
   }
 
@@ -83,29 +106,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final user = ref.watch(currentUserProvider).asData?.value ?? widget.user;
     final pages = _isNgo
         ? <Widget>[
             HomeScreen(
-              user: widget.user,
+              user: user,
               onDonate: _openDonation,
               onManageRequests: () => setState(() => _selectedIndex = 1),
             ),
-            NgoRequestsScreen(user: widget.user),
-            HistoryTab(user: widget.user),
-            ImpactTab(user: widget.user),
+            NgoRequestsScreen(user: user),
+            HistoryTab(user: user),
+            ImpactTab(user: user),
           ]
         : <Widget>[
             HomeScreen(
-              user: widget.user,
+              user: user,
               onDonate: _openDonation,
               onOpenSchedules: () => setState(() => _selectedIndex = 2),
               onOpenNgos: () => setState(() => _selectedIndex = 1),
               onOpenHistory: () => setState(() => _selectedIndex = 3),
             ),
-            VerifiedNgosScreen(user: widget.user),
-            SchedulesScreen(user: widget.user),
-            HistoryTab(user: widget.user),
-            ImpactTab(user: widget.user),
+            VerifiedNgosScreen(user: user),
+            SchedulesScreen(user: user),
+            HistoryTab(user: user),
+            ImpactTab(user: user),
           ];
 
     final labels = _isNgo
@@ -191,8 +215,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             tooltip: 'Account',
             onSelected: (value) async {
               switch (value) {
+                case 'profile':
+                  await _openProfile();
                 case 'password':
-                  await showChangePasswordDialog(context, user: widget.user);
+                  await showChangePasswordDialog(context, user: _user);
                 case 'appearance':
                   await showAppearanceSheet(context, ref);
                 case 'logout':
@@ -206,7 +232,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.user.name,
+                      user.name,
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 13,
@@ -214,16 +240,23 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       ),
                     ),
                     Text(
-                      widget.user.email,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: palette.textLight,
-                      ),
+                      user.email,
+                      style: TextStyle(fontSize: 11, color: palette.textLight),
                     ),
                   ],
                 ),
               ),
               const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'profile',
+                child: Row(
+                  children: [
+                    Icon(Icons.person_outline, size: 18),
+                    SizedBox(width: 10),
+                    Text('Edit profile'),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'appearance',
                 child: Row(

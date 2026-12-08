@@ -3,6 +3,7 @@ import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../domain/models/ngo.dart';
 import '../../domain/models/ngo_request.dart';
+import '../../domain/models/user.dart';
 import '../db/app_database.dart';
 
 class NgoRepository {
@@ -24,8 +25,7 @@ class NgoRepository {
     return rows.map(Ngo.fromMap).toList();
   }
 
-  Stream<Ngo?> watchNgo(String ngoId) =>
-      _db.watch(() => findNgo(ngoId));
+  Stream<Ngo?> watchNgo(String ngoId) => _db.watch(() => findNgo(ngoId));
 
   Future<Ngo?> findNgo(String ngoId) async {
     final rows = await _db.db.query(
@@ -108,6 +108,9 @@ class NgoRepository {
       address: ngo.address,
       contactEmail: ngo.contactEmail,
       active: ngo.active,
+      phone: ngo.phone,
+      registrationNumber: ngo.registrationNumber,
+      photoUrl: ngo.photoUrl,
       lat: ngo.lat,
       lng: ngo.lng,
       createdAt: ngo.createdAt,
@@ -135,6 +138,76 @@ class NgoRepository {
     _db.notifyChanged();
   }
 
+  /// Editable partner profile.
+  ///
+  /// Coordinates are copied to the linked user rows so the donation/request
+  /// forms can prefill the NGO's collection point. Existing donations and
+  /// requests keep their own snapshot of the address and never change.
+  Future<void> updateNgoProfile({
+    required String ngoId,
+    required String name,
+    required String address,
+    String? phone,
+    String? registrationNumber,
+    String? photoUrl,
+    double? lat,
+    double? lng,
+    String? actorId,
+  }) async {
+    final rows = await _db.db.query(
+      'ngos',
+      where: 'id = ?',
+      whereArgs: [ngoId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw const AppException('NGO profile not found.');
+    }
+    final existing = Ngo.fromMap(rows.first);
+    if (name.trim().isEmpty) {
+      throw const AppException('Organisation name is required.');
+    }
+    if (address.trim().isEmpty) {
+      throw const AppException('Add the address where items are collected.');
+    }
+    final updated = existing.copyWith(
+      name: name.trim(),
+      address: address.trim(),
+      phone: phone?.trim(),
+      registrationNumber: registrationNumber?.trim(),
+      photoUrl: photoUrl,
+      lat: lat,
+      lng: lng,
+    );
+    await updateNgo(updated, actorId: actorId);
+    await _db.db.update(
+      'users',
+      {
+        'address': updated.address,
+        'phone': updated.phone,
+        'lat': updated.lat,
+        'lng': updated.lng,
+        'updated_at': serializeDate(DateTime.now()),
+      },
+      where: 'ngo_id = ?',
+      whereArgs: [ngoId],
+    );
+    final userRows = await _db.db.query(
+      'users',
+      where: 'ngo_id = ?',
+      whereArgs: [ngoId],
+    );
+    for (final row in userRows) {
+      final user = AppUser.fromMap(row);
+      await _db.enqueueSync(
+        entityType: 'user',
+        entityId: user.id,
+        operation: 'upsert',
+        payload: user.toSyncMap(),
+      );
+    }
+  }
+
   Future<void> setVerification({
     required String ngoId,
     required VerificationStatus status,
@@ -149,11 +222,7 @@ class NgoRepository {
       where: 'id = ?',
       whereArgs: [ngoId],
     );
-    await _db.enqueueRow(
-      entityType: 'ngo',
-      table: 'ngos',
-      id: ngoId,
-    );
+    await _db.enqueueRow(entityType: 'ngo', table: 'ngos', id: ngoId);
     await _db.recordAudit(
       actorId: actorId,
       action: 'ngo.${status.name}',
@@ -198,11 +267,7 @@ class NgoRepository {
       where: 'id = ?',
       whereArgs: [ngoId],
     );
-    await _db.enqueueRow(
-      entityType: 'ngo',
-      table: 'ngos',
-      id: ngoId,
-    );
+    await _db.enqueueRow(entityType: 'ngo', table: 'ngos', id: ngoId);
     await _db.recordAudit(
       actorId: actorId,
       action: active ? 'ngo.reactivated' : 'ngo.suspended',
@@ -220,7 +285,9 @@ class NgoRepository {
       for (final user in users) {
         await _db.addNotification(
           userId: user['id']! as String,
-          title: active ? 'Partner account reactivated' : 'Partner account suspended',
+          title: active
+              ? 'Partner account reactivated'
+              : 'Partner account suspended',
           body: active
               ? '${ngo.name} can receive donations again.'
               : '${ngo.name} was suspended and cannot receive new donations.',
@@ -239,11 +306,8 @@ class NgoRepository {
     bool openOnly = false,
     ItemCategory? category,
   }) => _db.watch(
-    () => listRequestViews(
-      ngoId: ngoId,
-      openOnly: openOnly,
-      category: category,
-    ),
+    () =>
+        listRequestViews(ngoId: ngoId, openOnly: openOnly, category: category),
   );
 
   Future<List<NgoRequestView>> listRequestViews({
@@ -322,6 +386,9 @@ class NgoRepository {
     required String unit,
     required Urgency urgency,
     DateTime? neededBy,
+    String? pickupAddress,
+    double? lat,
+    double? lng,
     String? actorId,
   }) async {
     if (title.trim().isEmpty) {
@@ -342,10 +409,7 @@ class NgoRepository {
         'Your organisation must be verified before publishing requests.',
       );
     }
-    final cooldown = await _db.activeCooldown(
-      ngoId: ngoId,
-      category: category,
-    );
+    final cooldown = await _db.activeCooldown(ngoId: ngoId, category: category);
     if (cooldown != null) {
       throw AppException(
         'You recently completed a ${category.label.toLowerCase()} request. '
@@ -368,6 +432,9 @@ class NgoRepository {
       urgency: urgency,
       status: RequestStatus.open,
       description: description.trim(),
+      pickupAddress: (pickupAddress ?? '').trim(),
+      lat: lat,
+      lng: lng,
       neededBy: neededBy,
       createdAt: now,
       updatedAt: now,
@@ -394,8 +461,7 @@ class NgoRepository {
     var status = request.status;
     if (request.quantityFulfilled >= request.quantityRequested) {
       status = RequestStatus.fulfilled;
-    } else if (request.quantityFulfilled > 0 &&
-        status == RequestStatus.open) {
+    } else if (request.quantityFulfilled > 0 && status == RequestStatus.open) {
       status = RequestStatus.partiallyFulfilled;
     }
 
@@ -410,6 +476,9 @@ class NgoRepository {
       urgency: request.urgency,
       status: status,
       description: request.description,
+      pickupAddress: request.pickupAddress,
+      lat: request.lat,
+      lng: request.lng,
       neededBy: request.neededBy,
       createdAt: request.createdAt,
       updatedAt: DateTime.now(),

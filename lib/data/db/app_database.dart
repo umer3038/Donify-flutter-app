@@ -23,11 +23,20 @@ class AppDatabase {
   final _changeSignal = StreamController<void>.broadcast();
   final _uuid = const Uuid();
 
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
 
   /// How long an NGO must wait before publishing another request in the same
-  /// category after fulfilling or closing one.
+  /// category after one of its requests is accepted, fulfilled or closed.
   static const Duration categoryCooldownDuration = Duration(hours: 1);
+
+  /// Radius used when a new donation is announced to nearby NGOs.
+  static const double nearbyNotificationRadiusKm = 10;
+
+  /// Points awarded once when a donation is completed.
+  static const int pointsPerCompletedDonation = 10;
+
+  /// Points needed to advance one donor level.
+  static const int pointsPerLevel = 100;
 
   /// Opens the production database.
   ///
@@ -83,6 +92,37 @@ class AppDatabase {
     final columns = await db.rawQuery('PRAGMA table_info($table)');
     if (columns.any((row) => row['name'] == column)) return;
     await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+  }
+
+  static Future<bool> _columnExists(
+    Database db,
+    String table,
+    String column,
+  ) async {
+    if (!await _tableExists(db, table)) return false;
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    return columns.any((row) => row['name'] == column);
+  }
+
+  /// Creates an index only when every referenced column exists, so upgrades
+  /// from very old or minimal schemas cannot abort halfway.
+  static Future<void> _createIndexIfPossible(
+    Database db,
+    String indexName,
+    String table,
+    List<String> columns, {
+    bool unique = false,
+    String? where,
+  }) async {
+    for (final column in columns) {
+      if (!await _columnExists(db, table, column)) return;
+    }
+    final uniqueKeyword = unique ? 'UNIQUE ' : '';
+    final whereClause = where == null ? '' : ' WHERE $where';
+    await db.execute(
+      'CREATE ${uniqueKeyword}INDEX IF NOT EXISTS $indexName '
+      'ON $table (${columns.join(', ')})$whereClause',
+    );
   }
 
   /// Applies incremental schema changes for existing installs.
@@ -171,6 +211,118 @@ class AppDatabase {
     }
     if (oldVersion < 4) {
       await _removeDemoData(db);
+    }
+    if (oldVersion < 5) {
+      // Partial fulfilment: how much of a donation has been reserved, plus the
+      // per-match allocation ledger.
+      await _addColumnIfMissing(
+        db,
+        'donations',
+        'quantity_fulfilled',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(db, 'donations', 'cancel_reason', 'TEXT');
+      await _addColumnIfMissing(db, 'donations', 'cancelled_at', 'TEXT');
+      await _addColumnIfMissing(db, 'donations', 'cancelled_by', 'TEXT');
+      await _addColumnIfMissing(
+        db,
+        'donations',
+        'points_awarded',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        'matches',
+        'quantity',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+
+      // Donor engagement and editable profiles.
+      await _addColumnIfMissing(
+        db,
+        'users',
+        'points',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        'users',
+        'level',
+        'INTEGER NOT NULL DEFAULT 1',
+      );
+      await _addColumnIfMissing(db, 'users', 'photo_url', 'TEXT');
+
+      // NGO partner profile fields.
+      await _addColumnIfMissing(db, 'ngos', 'phone', 'TEXT');
+      await _addColumnIfMissing(db, 'ngos', 'registration_number', 'TEXT');
+      await _addColumnIfMissing(db, 'ngos', 'photo_url', 'TEXT');
+      await _addColumnIfMissing(db, 'ngos', 'lat', 'REAL');
+      await _addColumnIfMissing(db, 'ngos', 'lng', 'REAL');
+      await _addColumnIfMissing(db, 'donations', 'lat', 'REAL');
+      await _addColumnIfMissing(db, 'donations', 'lng', 'REAL');
+
+      // Requests now carry their own collection location.
+      await _addColumnIfMissing(
+        db,
+        'ngo_requests',
+        'pickup_address',
+        "TEXT NOT NULL DEFAULT ''",
+      );
+      await _addColumnIfMissing(db, 'ngo_requests', 'lat', 'REAL');
+      await _addColumnIfMissing(db, 'ngo_requests', 'lng', 'REAL');
+
+      // Nearby-donation notifications are de-duplicated per user.
+      await _addColumnIfMissing(db, 'notifications', 'dedupe_key', 'TEXT');
+      await _createIndexIfPossible(
+        db,
+        'idx_notifications_dedupe',
+        'notifications',
+        ['user_id', 'dedupe_key'],
+        unique: true,
+        where: 'dedupe_key IS NOT NULL',
+      );
+      await _createIndexIfPossible(db, 'idx_ngos_location', 'ngos', [
+        'lat',
+        'lng',
+      ]);
+      await _createIndexIfPossible(db, 'idx_donations_location', 'donations', [
+        'lat',
+        'lng',
+      ]);
+      await _createIndexIfPossible(
+        db,
+        'idx_ngo_requests_location',
+        'ngo_requests',
+        ['lat', 'lng'],
+      );
+
+      // Existing completed donations already contributed to the old
+      // "3 donations per level" display. Backfill a sensible starting balance
+      // so long-time donors do not lose their standing.
+      if (await _columnExists(db, 'donations', 'donor_id') &&
+          await _columnExists(db, 'donations', 'status') &&
+          await _columnExists(db, 'users', 'points')) {
+        final completed = await db.rawQuery(
+          'SELECT donor_id, COUNT(*) AS count FROM donations '
+          "WHERE status = 'completed' GROUP BY donor_id",
+        );
+        for (final row in completed) {
+          final donorId = row['donor_id'] as String?;
+          final count = (row['count'] as num?)?.toInt() ?? 0;
+          if (donorId == null || count == 0) continue;
+          final points = count * pointsPerCompletedDonation;
+          await db.update(
+            'users',
+            {'points': points, 'level': points ~/ pointsPerLevel + 1},
+            where: 'id = ?',
+            whereArgs: [donorId],
+          );
+        }
+        await db.execute(
+          'UPDATE donations SET points_awarded = 1 '
+          "WHERE status = 'completed'",
+        );
+      }
     }
   }
 
@@ -331,15 +483,11 @@ class AppDatabase {
       };
       for (final entry in byType.entries) {
         for (final id in entry.value) {
-          await db.insert(
-            'sync_tombstones',
-            {
-              'entity_type': entry.key,
-              'entity_id': id,
-              'deleted_at': now,
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
+          await db.insert('sync_tombstones', {
+            'entity_type': entry.key,
+            'entity_id': id,
+            'deleted_at': now,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
         }
       }
     }
@@ -607,9 +755,7 @@ class AppDatabase {
     final now = at ?? DateTime.now();
     final rows = await db.query(
       'ngo_category_cooldowns',
-      where: ngoId == null
-          ? 'expires_at > ?'
-          : 'ngo_id = ? AND expires_at > ?',
+      where: ngoId == null ? 'expires_at > ?' : 'ngo_id = ? AND expires_at > ?',
       whereArgs: ngoId == null
           ? [serializeDate(now)]
           : [ngoId, serializeDate(now)],
@@ -833,9 +979,20 @@ class AppDatabase {
     NotificationKind kind = NotificationKind.system,
     String? entityType,
     String? entityId,
+    String? dedupeKey,
     DatabaseExecutor? executor,
   }) async {
     final target = executor ?? db;
+    if (dedupeKey != null) {
+      final existing = await target.query(
+        'notifications',
+        columns: ['id'],
+        where: 'user_id = ? AND dedupe_key = ?',
+        whereArgs: [userId, dedupeKey],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) return;
+    }
     final now = serializeDate(DateTime.now());
     final row = <String, Object?>{
       'id': newId(),
@@ -845,6 +1002,7 @@ class AppDatabase {
       'kind': kind.name,
       'entity_type': entityType,
       'entity_id': entityId,
+      'dedupe_key': dedupeKey,
       'read_at': null,
       'created_at': now,
       'updated_at': now,
@@ -908,6 +1066,9 @@ class AppDatabase {
       lng REAL,
       status TEXT NOT NULL DEFAULT 'active',
       firebase_uid TEXT,
+      photo_url TEXT,
+      points INTEGER NOT NULL DEFAULT 0,
+      level INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (ngo_id) REFERENCES ngos (id) ON DELETE SET NULL
@@ -933,6 +1094,9 @@ class AppDatabase {
       lng REAL,
       verification_status TEXT NOT NULL DEFAULT 'pending',
       contact_email TEXT NOT NULL DEFAULT '',
+      phone TEXT,
+      registration_number TEXT,
+      photo_url TEXT,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -949,6 +1113,9 @@ class AppDatabase {
       quantity_fulfilled INTEGER NOT NULL DEFAULT 0,
       unit TEXT NOT NULL DEFAULT 'items',
       urgency TEXT NOT NULL DEFAULT 'normal',
+      pickup_address TEXT NOT NULL DEFAULT '',
+      lat REAL,
+      lng REAL,
       needed_by TEXT,
       status TEXT NOT NULL DEFAULT 'open',
       created_at TEXT NOT NULL,
@@ -964,6 +1131,7 @@ class AppDatabase {
       category TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       quantity INTEGER NOT NULL DEFAULT 1,
+      quantity_fulfilled INTEGER NOT NULL DEFAULT 0,
       unit TEXT NOT NULL DEFAULT 'items',
       condition TEXT NOT NULL DEFAULT 'Good',
       pickup_address TEXT NOT NULL DEFAULT '',
@@ -978,6 +1146,10 @@ class AppDatabase {
       scheduled_for TEXT,
       handoff_expires_at TEXT,
       recurrence_label TEXT,
+      cancel_reason TEXT,
+      cancelled_at TEXT,
+      cancelled_by TEXT,
+      points_awarded INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (donor_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -1043,6 +1215,7 @@ class AppDatabase {
       ngo_id TEXT NOT NULL,
       score REAL NOT NULL,
       reasons TEXT NOT NULL DEFAULT '',
+      quantity INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'suggested',
       created_at TEXT NOT NULL,
       updated_at TEXT,
@@ -1085,6 +1258,7 @@ class AppDatabase {
       kind TEXT NOT NULL DEFAULT 'system',
       entity_type TEXT,
       entity_id TEXT,
+      dedupe_key TEXT,
       read_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT,
@@ -1134,5 +1308,11 @@ class AppDatabase {
         'ON ngo_category_cooldowns (expires_at)',
     'CREATE INDEX idx_tombstones_deleted '
         'ON sync_tombstones (deleted_at)',
+    'CREATE UNIQUE INDEX idx_notifications_dedupe '
+        'ON notifications (user_id, dedupe_key) '
+        'WHERE dedupe_key IS NOT NULL',
+    'CREATE INDEX idx_ngos_location ON ngos (lat, lng)',
+    'CREATE INDEX idx_donations_location ON donations (lat, lng)',
+    'CREATE INDEX idx_ngo_requests_location ON ngo_requests (lat, lng)',
   ];
 }

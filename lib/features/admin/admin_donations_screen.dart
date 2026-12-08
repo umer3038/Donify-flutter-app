@@ -6,6 +6,7 @@ import '../../core/enums.dart';
 import '../../core/formatting.dart';
 import '../../core/ui_helpers.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/cancel_reason_dialog.dart';
 import '../../domain/models/donation.dart';
 import '../../domain/models/ngo.dart';
 import '../../domain/models/user.dart';
@@ -54,10 +55,7 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
     return result == true;
   }
 
-  Future<void> _setStatus(
-    DonationView view,
-    DonationStatus status,
-  ) async {
+  Future<void> _setStatus(DonationView view, DonationStatus status) async {
     if (status == DonationStatus.completed) {
       final confirmed = await _confirm(
         title: 'Complete this donation?',
@@ -84,21 +82,18 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
   }
 
   Future<void> _cancel(DonationView view) async {
-    final confirmed = await _confirm(
-      title: 'Cancel this donation?',
-      message:
-          'The reserved quantity is released and the donor and NGO are '
-          'notified. This cannot be undone.',
-      confirmLabel: 'Cancel donation',
-      destructive: true,
+    final reason = await showCancelReasonDialog(
+      context,
+      title: 'Cancel ${view.donation.title}?',
     );
-    if (!confirmed) return;
+    if (reason == null || !mounted) return;
     try {
       await ref
           .read(donationRepositoryProvider)
           .cancelDonation(
             donationId: view.donation.id,
             actorId: widget.user.id,
+            reason: reason,
           );
       if (mounted) showMessage(context, 'Donation cancelled.');
     } catch (error) {
@@ -137,10 +132,7 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
           const SizedBox(height: 4),
           Text(
             'Choose a verified NGO for "${view.donation.title}".',
-            style: TextStyle(
-              fontSize: 11,
-              color: context.palette.textLight,
-            ),
+            style: TextStyle(fontSize: 11, color: context.palette.textLight),
           ),
           SizedBox(height: 12),
           for (final ngo in ngos)
@@ -198,15 +190,12 @@ class _AdminDonationsScreenState extends ConsumerState<AdminDonationsScreen> {
   @override
   Widget build(BuildContext context) {
     final donations =
-        ref.watch(allDonationsProvider).asData?.value ??
-        const <DonationView>[];
+        ref.watch(allDonationsProvider).asData?.value ?? const <DonationView>[];
     final verifiedNgos =
         ref.watch(verifiedNgosProvider).asData?.value ?? const <Ngo>[];
     final visible = _filter == null
         ? donations
-        : donations
-              .where((view) => view.donation.status == _filter)
-              .toList();
+        : donations.where((view) => view.donation.status == _filter).toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 40),
@@ -299,7 +288,10 @@ class _AdminDonationCard extends StatelessWidget {
             child: Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: backgroundForDonationStatus(context, donation.status),
+                  backgroundColor: backgroundForDonationStatus(
+                    context,
+                    donation.status,
+                  ),
                   child: Icon(
                     iconForCategory(donation.category),
                     color: colorForDonationStatus(context, donation.status),
@@ -342,7 +334,10 @@ class _AdminDonationCard extends StatelessWidget {
                 StatusPill(
                   label: donation.status.label,
                   color: colorForDonationStatus(context, donation.status),
-                  background: backgroundForDonationStatus(context, donation.status),
+                  background: backgroundForDonationStatus(
+                    context,
+                    donation.status,
+                  ),
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'Donation actions',

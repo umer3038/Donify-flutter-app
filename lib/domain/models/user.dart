@@ -14,6 +14,9 @@ class AppUser {
     this.address,
     this.lat,
     this.lng,
+    this.photoUrl,
+    this.points = 0,
+    this.level = 1,
     this.createdAt,
     this.updatedAt,
   });
@@ -29,12 +32,25 @@ class AppUser {
   final String? address;
   final double? lat;
   final double? lng;
+  final String? photoUrl;
+  final int points;
+  final int level;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
   bool get isAdmin => role == UserRole.admin;
   bool get isNgo => role == UserRole.ngoAdmin;
   bool get isDonor => role == UserRole.donor;
+
+  /// Level is always derived from points so a stale stored level can never
+  /// disagree with the donor's balance.
+  int get computedLevel => points ~/ 100 + 1;
+
+  int get pointsIntoLevel => points % 100;
+
+  double get levelProgress => (points % 100) / 100;
+
+  int get pointsToNextLevel => 100 - (points % 100);
 
   factory AppUser.fromMap(Map<String, Object?> map) => AppUser(
     id: map['id']! as String,
@@ -48,6 +64,9 @@ class AppUser {
     address: map['address'] as String?,
     lat: (map['lat'] as num?)?.toDouble(),
     lng: (map['lng'] as num?)?.toDouble(),
+    photoUrl: map['photo_url'] as String?,
+    points: (map['points'] as num?)?.toInt() ?? 0,
+    level: (map['level'] as num?)?.toInt() ?? 1,
     createdAt: parseDate(map['created_at']),
     updatedAt: parseDate(map['updated_at']),
   );
@@ -64,6 +83,9 @@ class AppUser {
     'address': address,
     'lat': lat,
     'lng': lng,
+    'photo_url': photoUrl,
+    'points': points,
+    'level': level,
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt),
   };
@@ -85,6 +107,9 @@ class AppUser {
     'address': address,
     'lat': lat,
     'lng': lng,
+    'photo_url': photoUrl,
+    'points': points,
+    'level': level,
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt),
   };

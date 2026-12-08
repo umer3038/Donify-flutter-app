@@ -12,6 +12,7 @@ import '../../domain/models/match.dart';
 import '../../domain/models/ngo.dart';
 import '../../domain/models/ngo_request.dart';
 import '../../domain/models/schedule.dart';
+import '../../domain/models/user.dart';
 import '../db/app_database.dart';
 
 class DonationRepository {
@@ -52,8 +53,7 @@ class DonationRepository {
     return rows.map(DonationView.fromJoinedMap).toList();
   }
 
-  Stream<List<DonationView>> watchAllDonations() =>
-      _db.watch(listAllDonations);
+  Stream<List<DonationView>> watchAllDonations() => _db.watch(listAllDonations);
 
   Future<List<DonationView>> listAllDonations() async {
     final rows = await _db.db.rawQuery(
@@ -100,7 +100,8 @@ class DonationRepository {
       whereArgs: ngoIds.toList(),
     );
     final requests = {
-      for (final row in requestRows) row['id'] as String: NgoRequest.fromMap(row),
+      for (final row in requestRows)
+        row['id'] as String: NgoRequest.fromMap(row),
     };
     final ngos = {
       for (final row in ngoRows) row['id'] as String: Ngo.fromMap(row),
@@ -132,6 +133,7 @@ class DonationRepository {
             ),
             storedId: match.id,
             status: match.status,
+            allocatedQuantity: match.quantity,
           ),
     ];
   }
@@ -204,6 +206,9 @@ class DonationRepository {
     if (generateMatches) {
       await _generateMatchesFor(donation);
     }
+    if (donation.status != DonationStatus.draft) {
+      await _notifyNearbyNgos(donation);
+    }
     _db.notifyChanged();
     return donation;
   }
@@ -233,7 +238,9 @@ class DonationRepository {
         category: donation.category,
         title: donation.title,
         description: donation.description,
-        quantity: donation.quantity,
+        quantity: donation.remaining > 0
+            ? donation.remaining
+            : donation.quantity,
         unit: donation.unit,
         lat: donation.lat,
         lng: donation.lng,
@@ -281,8 +288,7 @@ class DonationRepository {
   Future<List<NgoRequestView>> _openRequestViews(ItemCategory category) async {
     final requestRows = await _db.db.query(
       'ngo_requests',
-      where:
-          "status IN ('open', 'partiallyFulfilled') AND category = ?",
+      where: "status IN ('open', 'partiallyFulfilled') AND category = ?",
       whereArgs: [category.name],
     );
     if (requestRows.isEmpty) return const [];
@@ -311,72 +317,96 @@ class DonationRepository {
     required String matchId,
     String? actorId,
   }) async {
-    final matchRows = await _db.db.query(
-      'matches',
-      where: 'id = ? AND donation_id = ?',
-      whereArgs: [matchId, donationId],
-      limit: 1,
-    );
-    if (matchRows.isEmpty) {
-      throw const AppException('That match is no longer available.');
-    }
-    final match = StoredMatch.fromMap(matchRows.first);
-    if (match.status == MatchStatus.accepted) return;
-
-    final donation = await findDonation(donationId);
-    if (donation == null) {
-      throw const AppException('Donation not found.');
-    }
-    if (!donation.status.isAssignable) {
-      throw const AppException(
-        'This donation has already moved past the matching stage.',
-      );
-    }
-    final requestRows = await _db.db.query(
-      'ngo_requests',
-      where: 'id = ?',
-      whereArgs: [match.ngoRequestId],
-      limit: 1,
-    );
-    if (requestRows.isEmpty) {
-      throw const AppException('The NGO request no longer exists.');
-    }
-    final request = NgoRequest.fromMap(requestRows.first);
-    if (!request.status.isOpen || request.remaining <= 0) {
-      throw const AppException(
-        'That request has already been fulfilled. Recompute matches to see '
-        'other NGOs.',
-      );
-    }
-    final ngoRows = await _db.db.query(
-      'ngos',
-      where: 'id = ?',
-      whereArgs: [match.ngoId],
-      limit: 1,
-    );
-    final ngo = ngoRows.isEmpty ? null : Ngo.fromMap(ngoRows.first);
-    if (ngo == null ||
-        !ngo.active ||
-        !ngo.verificationStatus.canReceiveDonations) {
-      throw const AppException(
-        'That NGO is no longer accepting donations. Recompute matches to see '
-        'verified alternatives.',
-      );
-    }
-    final now = DateTime.now();
-    final newFulfilled = math.min(
-      request.quantityRequested,
-      request.quantityFulfilled + donation.quantity,
-    );
-    final requestStatus = newFulfilled >= request.quantityRequested
-        ? RequestStatus.fulfilled
-        : RequestStatus.partiallyFulfilled;
-
     await _db.db.transaction((txn) async {
+      final matchRows = await txn.query(
+        'matches',
+        where: 'id = ? AND donation_id = ?',
+        whereArgs: [matchId, donationId],
+        limit: 1,
+      );
+      if (matchRows.isEmpty) {
+        throw const AppException('That match is no longer available.');
+      }
+      final match = StoredMatch.fromMap(matchRows.first);
+      if (match.status == MatchStatus.accepted) return;
+
+      final donationRows = await txn.query(
+        'donations',
+        where: 'id = ?',
+        whereArgs: [donationId],
+        limit: 1,
+      );
+      if (donationRows.isEmpty) {
+        throw const AppException('Donation not found.');
+      }
+      final donation = Donation.fromMap(donationRows.first);
+      if (!donation.status.isAssignable) {
+        throw const AppException(
+          'This donation has already moved past the matching stage.',
+        );
+      }
+      if (donation.remaining <= 0) {
+        throw const AppException(
+          'Every item in this donation has already been reserved.',
+        );
+      }
+
+      final requestRows = await txn.query(
+        'ngo_requests',
+        where: 'id = ?',
+        whereArgs: [match.ngoRequestId],
+        limit: 1,
+      );
+      if (requestRows.isEmpty) {
+        throw const AppException('The NGO request no longer exists.');
+      }
+      final request = NgoRequest.fromMap(requestRows.first);
+      if (!request.status.isOpen || request.remaining <= 0) {
+        throw const AppException(
+          'That request has already been fulfilled. Recompute matches to see '
+          'other NGOs.',
+        );
+      }
+      final ngoRows = await txn.query(
+        'ngos',
+        where: 'id = ?',
+        whereArgs: [match.ngoId],
+        limit: 1,
+      );
+      final ngo = ngoRows.isEmpty ? null : Ngo.fromMap(ngoRows.first);
+      if (ngo == null ||
+          !ngo.active ||
+          !ngo.verificationStatus.canReceiveDonations) {
+        throw const AppException(
+          'That NGO is no longer accepting donations. Recompute matches to see '
+          'verified alternatives.',
+        );
+      }
+
+      // Reserve only what both sides can actually cover. This is what makes
+      // partial fulfilment safe: the donation keeps its unallocated remainder
+      // open for another NGO, while an NGO that needs more than this donation
+      // keeps a reduced open request.
+      final allocated = math.min(donation.remaining, request.remaining);
+      if (allocated <= 0) {
+        throw const AppException('Nothing is left to allocate for this match.');
+      }
+
+      final now = DateTime.now();
+      final newDonationFulfilled = donation.quantityFulfilled + allocated;
+      final fullyAllocated = newDonationFulfilled >= donation.quantity;
+      final newRequestFulfilled = request.quantityFulfilled + allocated;
+      final requestStatus = newRequestFulfilled >= request.quantityRequested
+          ? RequestStatus.fulfilled
+          : RequestStatus.partiallyFulfilled;
+      final donationStatus = fullyAllocated
+          ? DonationStatus.awaitingPickup
+          : DonationStatus.matched;
+
       await txn.update(
         'ngo_requests',
         {
-          'quantity_fulfilled': newFulfilled,
+          'quantity_fulfilled': newRequestFulfilled,
           'status': requestStatus.name,
           'updated_at': serializeDate(now),
         },
@@ -386,12 +416,13 @@ class DonationRepository {
       await txn.update(
         'donations',
         {
+          'quantity_fulfilled': newDonationFulfilled,
           'assigned_ngo_id': match.ngoId,
           'request_id': request.id,
-          'status': DonationStatus.awaitingPickup.name,
-          'handoff_expires_at': serializeDate(
-            now.add(const Duration(hours: 2)),
-          ),
+          'status': donationStatus.name,
+          'handoff_expires_at': fullyAllocated
+              ? serializeDate(now.add(const Duration(hours: 2)))
+              : null,
           'updated_at': serializeDate(now),
         },
         where: 'id = ?',
@@ -399,28 +430,35 @@ class DonationRepository {
       );
       await txn.update(
         'matches',
-        {'status': MatchStatus.accepted.name},
+        {
+          'status': MatchStatus.accepted.name,
+          'quantity': allocated,
+          'updated_at': serializeDate(now),
+        },
         where: 'id = ?',
         whereArgs: [matchId],
       );
-      await txn.update(
-        'matches',
-        {'status': MatchStatus.dismissed.name},
-        where:
-            "donation_id = ? AND id != ? AND status = 'suggested'",
-        whereArgs: [donationId, matchId],
-      );
-      if (requestStatus == RequestStatus.fulfilled &&
-          request.status != RequestStatus.fulfilled) {
-        await _db.startCategoryCooldown(
-          ngoId: request.ngoId,
-          category: request.category,
-          requestId: request.id,
-          reason: 'Request fulfilled',
-          startedAt: now,
-          executor: txn,
+      if (fullyAllocated) {
+        await txn.update(
+          'matches',
+          {'status': MatchStatus.dismissed.name},
+          where: "donation_id = ? AND id != ? AND status = 'suggested'",
+          whereArgs: [donationId, matchId],
         );
       }
+
+      // Publishing/accepting a request in a category starts the fairness
+      // cooldown immediately, so the NGO cannot open a second same-category
+      // request while this one is being served.
+      await _db.startCategoryCooldown(
+        ngoId: request.ngoId,
+        category: request.category,
+        requestId: request.id,
+        reason: 'Request accepted by a donor',
+        startedAt: now,
+        executor: txn,
+      );
+
       await _syncMatches(txn, donationId);
       await _db.enqueueRow(
         entityType: 'donation',
@@ -439,39 +477,38 @@ class DonationRepository {
         action: 'match.accepted',
         entityType: 'donation',
         entityId: donationId,
-        details: '${donation.title} assigned to ${match.ngoId}.',
+        details:
+            '$allocated ${donation.unit} of ${donation.title} assigned to '
+            '${match.ngoId}.',
         executor: txn,
       );
       await _db.addNotification(
         userId: donation.donorId,
-        title: 'Match confirmed',
-        body:
-            'Your ${donation.quantity} ${donation.unit} are reserved for '
-            '"${request.title}". Drop off the donation within 2 hours.',
+        title: fullyAllocated
+            ? 'Match confirmed'
+            : 'Donation partially matched',
+        body: fullyAllocated
+            ? 'Your $allocated ${donation.unit} are reserved for '
+                  '"${request.title}". Drop off the donation within 2 hours.'
+            : '$allocated of ${donation.quantity} ${donation.unit} are reserved '
+                  'for "${request.title}". The remaining '
+                  '${donation.quantity - newDonationFulfilled} can still be '
+                  'matched with another NGO.',
         kind: NotificationKind.donation,
         entityType: 'donation',
         entityId: donationId,
         executor: txn,
       );
-      final ngoUserIds = await txn.query(
-        'users',
-        columns: ['id'],
-        where: 'ngo_id = ? AND status = ?',
-        whereArgs: [match.ngoId, AccountStatus.active.name],
+      await _notifyNgoUsers(
+        txn,
+        ngoId: match.ngoId,
+        title: 'New donation assigned',
+        body:
+            '$allocated ${donation.unit} of ${donation.title} '
+            '${fullyAllocated ? 'are on the way' : 'are reserved'} for '
+            '"${request.title}".',
+        donationId: donationId,
       );
-      for (final row in ngoUserIds) {
-        await _db.addNotification(
-          userId: row['id']! as String,
-          title: 'New donation assigned',
-          body:
-              '${donation.quantity} ${donation.unit} of ${donation.title} '
-              'are on the way for "${request.title}".',
-          kind: NotificationKind.donation,
-          entityType: 'donation',
-          entityId: donationId,
-          executor: txn,
-        );
-      }
     });
 
     _db.notifyChanged();
@@ -531,14 +568,141 @@ class DonationRepository {
     }
   }
 
-  /// Releases the quantity this donation had reserved on its NGO request.
+  /// Announces a new donation to active, verified NGOs within
+  /// [AppDatabase.nearbyNotificationRadiusKm].
+  ///
+  /// The `dedupeKey` is unique per donation and recipient, so retries or a
+  /// listener replay can never send the same NGO the same alert twice.
+  Future<void> _notifyNearbyNgos(
+    Donation donation, {
+    DatabaseExecutor? executor,
+  }) async {
+    if (donation.lat == null || donation.lng == null) return;
+    final target = executor ?? _db.db;
+    final ngoRows = await target.query(
+      'ngos',
+      where:
+          'active = 1 AND verification_status = ? AND lat IS NOT NULL '
+          'AND lng IS NOT NULL',
+      whereArgs: [VerificationStatus.verified.name],
+    );
+    for (final row in ngoRows) {
+      final ngo = Ngo.fromMap(row);
+      final distance = distanceKm(
+        fromLat: donation.lat,
+        fromLng: donation.lng,
+        toLat: ngo.lat,
+        toLng: ngo.lng,
+      );
+      if (distance == null ||
+          distance > AppDatabase.nearbyNotificationRadiusKm) {
+        continue;
+      }
+      final users = await target.query(
+        'users',
+        columns: ['id'],
+        where: 'ngo_id = ? AND status = ?',
+        whereArgs: [ngo.id, AccountStatus.active.name],
+      );
+      for (final user in users) {
+        await _db.addNotification(
+          userId: user['id']! as String,
+          title: 'New donation near you',
+          body:
+              '${donation.quantity} ${donation.unit} of ${donation.title} '
+              '(${donation.category.label}) — ${formatDistance(distance)}. '
+              'Open it to see whether your community needs it.',
+          kind: NotificationKind.donation,
+          entityType: 'donation',
+          entityId: donation.id,
+          dedupeKey: 'nearby:${donation.id}',
+          executor: target,
+        );
+      }
+    }
+  }
+
+  /// Releases the quantity this donation had reserved on its NGO request(s).
+  ///
+  /// New donations reserve through accepted match rows, so a split donation
+  /// releases each portion from the request it was allocated to. Legacy rows
+  /// that only stored `request_id` fall back to the old whole-donation release.
   Future<void> _releaseCommitment(
     DatabaseExecutor executor,
     Donation donation, {
     required String reason,
   }) async {
-    final requestId = donation.requestId;
-    if (requestId == null) return;
+    final accepted = await executor.query(
+      'matches',
+      where: 'donation_id = ? AND status = ?',
+      whereArgs: [donation.id, MatchStatus.accepted.name],
+    );
+    final matches = accepted.map(StoredMatch.fromMap).toList();
+    var releasedAllocated = false;
+    var releasedLegacy = false;
+    for (final match in matches) {
+      if (match.quantity > 0) {
+        await _releaseRequestQuantity(
+          executor,
+          donation: donation,
+          requestId: match.ngoRequestId,
+          quantity: match.quantity,
+          reason: reason,
+        );
+        releasedAllocated = true;
+      } else {
+        releasedLegacy = true;
+      }
+      await executor.update(
+        'matches',
+        {
+          'status': MatchStatus.dismissed.name,
+          'quantity': 0,
+          'updated_at': serializeDate(DateTime.now()),
+        },
+        where: 'id = ?',
+        whereArgs: [match.id],
+      );
+    }
+
+    if (releasedAllocated) {
+      await _syncMatches(executor, donation.id);
+      return;
+    }
+
+    // Legacy rows reserved the whole donation without an allocation ledger.
+    final requestId =
+        donation.requestId ??
+        (matches.isNotEmpty ? matches.first.ngoRequestId : null);
+    if (requestId == null) {
+      if (matches.isNotEmpty) await _syncMatches(executor, donation.id);
+      return;
+    }
+    final shouldReleaseLegacy = matches.isEmpty || releasedLegacy;
+    if (!shouldReleaseLegacy) {
+      await _syncMatches(executor, donation.id);
+      return;
+    }
+    final quantity = donation.quantityFulfilled > 0
+        ? donation.quantityFulfilled
+        : donation.quantity;
+    await _releaseRequestQuantity(
+      executor,
+      donation: donation,
+      requestId: requestId,
+      quantity: quantity,
+      reason: reason,
+    );
+    if (matches.isNotEmpty) await _syncMatches(executor, donation.id);
+  }
+
+  Future<void> _releaseRequestQuantity(
+    DatabaseExecutor executor, {
+    required Donation donation,
+    required String requestId,
+    required int quantity,
+    required String reason,
+  }) async {
     final rows = await executor.query(
       'ngo_requests',
       where: 'id = ?',
@@ -547,10 +711,7 @@ class DonationRepository {
     );
     if (rows.isEmpty) return;
     final request = NgoRequest.fromMap(rows.first);
-    final fulfilled = math.max(
-      0,
-      request.quantityFulfilled - donation.quantity,
-    );
+    final fulfilled = math.max(0, request.quantityFulfilled - quantity);
     var status = request.status;
     if (status != RequestStatus.closed) {
       if (fulfilled >= request.quantityRequested) {
@@ -573,10 +734,7 @@ class DonationRepository {
     );
     if (request.status == RequestStatus.fulfilled &&
         status != RequestStatus.fulfilled) {
-      await _db.clearCategoryCooldownForRequest(
-        requestId,
-        executor: executor,
-      );
+      await _db.clearCategoryCooldownForRequest(requestId, executor: executor);
     }
     await _db.enqueueRow(
       entityType: 'ngo_request',
@@ -590,10 +748,129 @@ class DonationRepository {
       entityType: 'ngo_request',
       entityId: requestId,
       details:
-          '${donation.quantity} ${donation.unit} released from '
+          '$quantity ${donation.unit} released from '
           '"${request.title}": $reason',
       executor: executor,
     );
+  }
+
+  /// Backfills points for completed donations that were finished on another
+  /// device (for example the NGO confirmed the handoff). The `points_awarded`
+  /// flag keeps this idempotent.
+  Future<void> reconcileDonorPoints(String donorId) async {
+    final rows = await _db.db.query(
+      'donations',
+      columns: ['id'],
+      where: "donor_id = ? AND status = ? AND points_awarded = 0",
+      whereArgs: [donorId, DonationStatus.completed.name],
+    );
+    for (final row in rows) {
+      await _db.db.transaction((txn) async {
+        final current = await txn.query(
+          'donations',
+          where: 'id = ?',
+          whereArgs: [row['id']],
+          limit: 1,
+        );
+        if (current.isEmpty) return;
+        final donation = Donation.fromMap(current.first);
+        if (donation.pointsAwarded ||
+            donation.status != DonationStatus.completed) {
+          return;
+        }
+        await _awardCompletionPoints(txn, donation, DateTime.now());
+        await _db.enqueueRow(
+          entityType: 'donation',
+          table: 'donations',
+          id: donation.id,
+          executor: txn,
+        );
+      });
+    }
+    if (rows.isNotEmpty) _db.notifyChanged();
+  }
+
+  /// Awards the completion bonus exactly once and keeps the donor level in
+  /// sync with the points balance (`level = points ~/ 100 + 1`).
+  Future<void> _awardCompletionPoints(
+    DatabaseExecutor executor,
+    Donation donation,
+    DateTime now,
+  ) async {
+    if (donation.pointsAwarded) return;
+    final rows = await executor.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [donation.donorId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final user = AppUser.fromMap(rows.first);
+    final points = user.points + AppDatabase.pointsPerCompletedDonation;
+    final level = points ~/ AppDatabase.pointsPerLevel + 1;
+    final previousLevel = user.computedLevel;
+
+    await executor.update(
+      'users',
+      {'points': points, 'level': level, 'updated_at': serializeDate(now)},
+      where: 'id = ?',
+      whereArgs: [user.id],
+    );
+    await executor.update(
+      'donations',
+      {'points_awarded': 1},
+      where: 'id = ?',
+      whereArgs: [donation.id],
+    );
+
+    // Never upload credentials: reuse the sanitised profile map.
+    await _db.enqueueSync(
+      entityType: 'user',
+      entityId: user.id,
+      operation: 'upsert',
+      payload: AppUser.fromMap({
+        ...rows.first,
+        'points': points,
+        'level': level,
+        'updated_at': serializeDate(now),
+      }).toSyncMap(),
+      executor: executor,
+    );
+
+    await _db.addNotification(
+      userId: user.id,
+      title: 'You earned ${AppDatabase.pointsPerCompletedDonation} points',
+      body:
+          '"${donation.title}" was completed. You now have $points points '
+          'and are Level $level.',
+      kind: NotificationKind.account,
+      entityType: 'donation',
+      entityId: donation.id,
+      dedupeKey: 'points:${donation.id}',
+      executor: executor,
+    );
+    if (level > previousLevel) {
+      await _db.addNotification(
+        userId: user.id,
+        title: 'Level up! You reached Level $level',
+        body:
+            'Your donations keep creating impact. Keep going to reach '
+            'Level ${level + 1}.',
+        kind: NotificationKind.account,
+        entityType: 'user',
+        entityId: user.id,
+        dedupeKey: 'level:${donation.id}',
+        executor: executor,
+      );
+      await _db.recordAudit(
+        actorId: user.id,
+        action: 'donor.level_up',
+        entityType: 'user',
+        entityId: user.id,
+        details: 'Reached level $level with $points points.',
+        executor: executor,
+      );
+    }
   }
 
   Future<void> updateStatus({
@@ -602,15 +879,30 @@ class DonationRepository {
     String? actorId,
     String? note,
   }) async {
-    final donation = await _requireDonation(donationId);
-    if (donation.status == status) return;
-    if (donation.status.isFinished) {
+    final initial = await _requireDonation(donationId);
+    if (initial.status == status) return;
+    if (initial.status.isFinished) {
       throw const AppException(
         'This donation is already finished and cannot change status.',
       );
     }
     final now = DateTime.now();
     await _db.db.transaction((txn) async {
+      final rows = await txn.query(
+        'donations',
+        where: 'id = ?',
+        whereArgs: [donationId],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw const AppException('Donation not found.');
+      final donation = Donation.fromMap(rows.first);
+      if (donation.status == status) return;
+      if (donation.status.isFinished) {
+        throw const AppException(
+          'This donation is already finished and cannot change status.',
+        );
+      }
+
       if (status == DonationStatus.cancelled ||
           status == DonationStatus.expired) {
         await _releaseCommitment(txn, donation, reason: status.label);
@@ -619,6 +911,8 @@ class DonationRepository {
         'donations',
         {
           'status': status.name,
+          if (status == DonationStatus.completed)
+            'quantity_fulfilled': donation.quantity,
           if (status != DonationStatus.awaitingPickup &&
               status != DonationStatus.inTransit)
             'handoff_expires_at': null,
@@ -631,11 +925,13 @@ class DonationRepository {
         await txn.update(
           'matches',
           {'status': MatchStatus.dismissed.name},
-          where:
-              "donation_id = ? AND status IN ('suggested', 'accepted')",
+          where: "donation_id = ? AND status IN ('suggested', 'accepted')",
           whereArgs: [donationId],
         );
         await _syncMatches(txn, donationId);
+      }
+      if (status == DonationStatus.completed) {
+        await _awardCompletionPoints(txn, donation, now);
       }
       await _db.enqueueRow(
         entityType: 'donation',
@@ -838,6 +1134,7 @@ class DonationRepository {
           'donations',
           {
             'status': DonationStatus.queued.name,
+            'quantity_fulfilled': 0,
             'assigned_ngo_id': null,
             'request_id': null,
             'handoff_expires_at': null,
@@ -849,8 +1146,7 @@ class DonationRepository {
         await txn.update(
           'matches',
           {'status': MatchStatus.dismissed.name},
-          where:
-              "donation_id = ? AND status IN ('suggested', 'accepted')",
+          where: "donation_id = ? AND status IN ('suggested', 'accepted')",
           whereArgs: [donation.id],
         );
         await _syncMatches(txn, donation.id);
@@ -912,9 +1208,7 @@ class DonationRepository {
   }) async {
     final donation = await _requireDonation(donationId);
     if (donation.status.isFinished) {
-      throw const AppException(
-        'Finished donations cannot be reassigned.',
-      );
+      throw const AppException('Finished donations cannot be reassigned.');
     }
     final ngoRows = await _db.db.query(
       'ngos',
@@ -926,9 +1220,7 @@ class DonationRepository {
     if (ngo == null ||
         !ngo.active ||
         !ngo.verificationStatus.canReceiveDonations) {
-      throw const AppException(
-        'Choose an active, verified NGO partner.',
-      );
+      throw const AppException('Choose an active, verified NGO partner.');
     }
     final now = DateTime.now();
     await _db.db.transaction((txn) async {
@@ -942,6 +1234,7 @@ class DonationRepository {
         {
           'assigned_ngo_id': ngoId,
           'request_id': null,
+          'quantity_fulfilled': donation.quantity,
           'status': DonationStatus.awaitingPickup.name,
           'handoff_expires_at': serializeDate(
             now.add(const Duration(hours: 2)),
@@ -954,8 +1247,7 @@ class DonationRepository {
       await txn.update(
         'matches',
         {'status': MatchStatus.dismissed.name},
-        where:
-            "donation_id = ? AND status IN ('suggested', 'accepted')",
+        where: "donation_id = ? AND status IN ('suggested', 'accepted')",
         whereArgs: [donationId],
       );
       await _syncMatches(txn, donationId);
@@ -998,6 +1290,7 @@ class DonationRepository {
   Future<void> cancelDonation({
     required String donationId,
     String? actorId,
+    String? reason,
   }) async {
     final donation = await _requireDonation(donationId);
     if (!donation.status.canCancel) {
@@ -1005,12 +1298,71 @@ class DonationRepository {
         'This donation can no longer be cancelled. Contact an administrator.',
       );
     }
-    await updateStatus(
-      donationId: donationId,
-      status: DonationStatus.cancelled,
-      actorId: actorId,
-      note: 'Donation cancelled.',
-    );
+    final trimmed = reason?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      throw const AppException(
+        'Please choose or enter a reason for cancelling this donation.',
+      );
+    }
+    final now = DateTime.now();
+    await _db.db.transaction((txn) async {
+      await _releaseCommitment(txn, donation, reason: trimmed);
+      await txn.update(
+        'donations',
+        {
+          'status': DonationStatus.cancelled.name,
+          'cancel_reason': trimmed,
+          'cancelled_at': serializeDate(now),
+          'cancelled_by': actorId ?? donation.donorId,
+          'handoff_expires_at': null,
+          'updated_at': serializeDate(now),
+        },
+        where: 'id = ?',
+        whereArgs: [donationId],
+      );
+      await txn.update(
+        'matches',
+        {'status': MatchStatus.dismissed.name},
+        where: "donation_id = ? AND status IN ('suggested', 'accepted')",
+        whereArgs: [donationId],
+      );
+      await _syncMatches(txn, donationId);
+      await _db.enqueueRow(
+        entityType: 'donation',
+        table: 'donations',
+        id: donationId,
+        executor: txn,
+      );
+      await _db.recordAudit(
+        actorId: actorId ?? donation.donorId,
+        action: 'donation.cancelled',
+        entityType: 'donation',
+        entityId: donationId,
+        details: 'Cancelled: $trimmed',
+        executor: txn,
+      );
+      await _db.addNotification(
+        userId: donation.donorId,
+        title: 'Donation cancelled',
+        body: '"${donation.title}" was cancelled. Reason: $trimmed',
+        kind: NotificationKind.donation,
+        entityType: 'donation',
+        entityId: donationId,
+        executor: txn,
+      );
+      if (donation.assignedNgoId != null) {
+        await _notifyNgoUsers(
+          txn,
+          ngoId: donation.assignedNgoId!,
+          title: 'Donation cancelled',
+          body:
+              '"${donation.title}" was cancelled by the donor. '
+              'Reason: $trimmed',
+          donationId: donationId,
+        );
+      }
+    });
+    _db.notifyChanged();
   }
 
   Future<bool> hasDonationForRun(
@@ -1050,9 +1402,7 @@ class DonationRepository {
       pickupAddress: schedule.pickupAddress,
       lat: schedule.lat,
       lng: schedule.lng,
-      status: schedule.autoQueue
-          ? DonationStatus.queued
-          : DonationStatus.draft,
+      status: schedule.autoQueue ? DonationStatus.queued : DonationStatus.draft,
       source: DonationSource.scheduled,
       preferredNgoId: schedule.preferredNgoId,
       scheduleId: schedule.id,

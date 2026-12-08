@@ -14,6 +14,7 @@ class Donation {
     required this.pickupAddress,
     required this.status,
     required this.source,
+    this.quantityFulfilled = 0,
     this.lat,
     this.lng,
     this.preferredNgoId,
@@ -22,6 +23,10 @@ class Donation {
     this.scheduleId,
     this.scheduledFor,
     this.handoffExpiresAt,
+    this.cancelReason,
+    this.cancelledAt,
+    this.cancelledBy,
+    this.pointsAwarded = false,
     this.createdAt,
     this.updatedAt,
   });
@@ -37,6 +42,7 @@ class Donation {
   final String pickupAddress;
   final DonationStatus status;
   final DonationSource source;
+  final int quantityFulfilled;
   final double? lat;
   final double? lng;
   final String? preferredNgoId;
@@ -45,8 +51,18 @@ class Donation {
   final String? scheduleId;
   final DateTime? scheduledFor;
   final DateTime? handoffExpiresAt;
+  final String? cancelReason;
+  final DateTime? cancelledAt;
+  final String? cancelledBy;
+  final bool pointsAwarded;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// Quantity still available to reserve with an NGO.
+  int get remaining => (quantity - quantityFulfilled).clamp(0, quantity);
+
+  bool get isPartiallyFulfilled =>
+      quantityFulfilled > 0 && quantityFulfilled < quantity;
 
   bool get isScheduled =>
       source == DonationSource.scheduled ||
@@ -65,6 +81,7 @@ class Donation {
     pickupAddress: (map['pickup_address'] as String?) ?? '',
     status: DonationStatus.parse(map['status'] as String?),
     source: DonationSource.parse(map['source'] as String?),
+    quantityFulfilled: map['quantity_fulfilled'] as int? ?? 0,
     lat: (map['lat'] as num?)?.toDouble(),
     lng: (map['lng'] as num?)?.toDouble(),
     preferredNgoId: map['preferred_ngo_id'] as String?,
@@ -73,6 +90,10 @@ class Donation {
     scheduleId: map['schedule_id'] as String?,
     scheduledFor: parseDate(map['scheduled_for']),
     handoffExpiresAt: parseDate(map['handoff_expires_at']),
+    cancelReason: map['cancel_reason'] as String?,
+    cancelledAt: parseDate(map['cancelled_at']),
+    cancelledBy: map['cancelled_by'] as String?,
+    pointsAwarded: (map['points_awarded'] as int? ?? 0) == 1,
     createdAt: parseDate(map['created_at']),
     updatedAt: parseDate(map['updated_at']),
   );
@@ -84,6 +105,7 @@ class Donation {
     'category': category.name,
     'description': description,
     'quantity': quantity,
+    'quantity_fulfilled': quantityFulfilled,
     'unit': unit,
     'condition': condition,
     'pickup_address': pickupAddress,
@@ -97,6 +119,10 @@ class Donation {
     'schedule_id': scheduleId,
     'scheduled_for': serializeDate(scheduledFor),
     'handoff_expires_at': serializeDate(handoffExpiresAt),
+    'cancel_reason': cancelReason,
+    'cancelled_at': serializeDate(cancelledAt),
+    'cancelled_by': cancelledBy,
+    'points_awarded': pointsAwarded ? 1 : 0,
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt),
   };

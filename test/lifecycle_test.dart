@@ -19,9 +19,7 @@ void main() {
   late NotificationRepository notifications;
 
   setUp(() async {
-    database = await openSeededDatabase(
-      factory: databaseFactoryFfiNoIsolate,
-    );
+    database = await openSeededDatabase(factory: databaseFactoryFfiNoIsolate);
     donations = DonationRepository(database, const MatchingService());
     notifications = NotificationRepository(database);
   });
@@ -91,76 +89,83 @@ void main() {
     );
   });
 
-  test('starting a drop-off after the window expired requeues instead', () async {
-    await database.db.update(
-      'donations',
-      {
-        'handoff_expires_at': serializeDate(
-          DateTime.now().subtract(const Duration(minutes: 5)),
+  test(
+    'starting a drop-off after the window expired requeues instead',
+    () async {
+      await database.db.update(
+        'donations',
+        {
+          'handoff_expires_at': serializeDate(
+            DateTime.now().subtract(const Duration(minutes: 5)),
+          ),
+        },
+        where: 'id = ?',
+        whereArgs: ['don-food-active'],
+      );
+
+      await expectLater(
+        donations.markInTransit(
+          donationId: 'don-food-active',
+          actorId: 'user-sarah',
         ),
-      },
-      where: 'id = ?',
-      whereArgs: ['don-food-active'],
-    );
+        throwsA(isA<AppException>()),
+      );
 
-    await expectLater(
-      donations.markInTransit(
+      final donation = await donations.findDonation('don-food-active');
+      expect(donation!.status, DonationStatus.queued);
+      expect(donation.requestId, isNull);
+      expect((await requestRow('req-food'))['quantity_fulfilled'], 8);
+    },
+  );
+
+  test(
+    'donor and NGO close the lifecycle from drop-off to completed',
+    () async {
+      await donations.markInTransit(
         donationId: 'don-food-active',
         actorId: 'user-sarah',
-      ),
-      throwsA(isA<AppException>()),
-    );
+      );
+      var donation = await donations.findDonation('don-food-active');
+      expect(donation!.status, DonationStatus.inTransit);
+      expect(
+        (await notifications.listForUser('user-grace'))
+            .any((item) => item.title == 'Donation on the way'),
+        isTrue,
+      );
 
-    final donation = await donations.findDonation('don-food-active');
-    expect(donation!.status, DonationStatus.queued);
-    expect(donation.requestId, isNull);
-    expect((await requestRow('req-food'))['quantity_fulfilled'], 8);
-  });
-
-  test('donor and NGO close the lifecycle from drop-off to completed', () async {
-    await donations.markInTransit(
-      donationId: 'don-food-active',
-      actorId: 'user-sarah',
-    );
-    var donation = await donations.findDonation('don-food-active');
-    expect(donation!.status, DonationStatus.inTransit);
-    expect(
-      (await notifications.listForUser('user-grace')).any(
-        (item) => item.title == 'Donation on the way',
-      ),
-      isTrue,
-    );
-
-    await donations.confirmReceipt(
-      donationId: 'don-food-active',
-      actorId: 'user-grace',
-      byNgo: true,
-    );
-    donation = await donations.findDonation('don-food-active');
-    expect(donation!.status, DonationStatus.received);
-    expect(donation.handoffExpiresAt, isNull);
-
-    await donations.completeDonation(
-      donationId: 'don-food-active',
-      actorId: 'user-grace',
-    );
-    donation = await donations.findDonation('don-food-active');
-    expect(donation!.status, DonationStatus.completed);
-    expect((await requestRow('req-food'))['quantity_fulfilled'], 28);
-
-    await expectLater(
-      donations.cancelDonation(
+      await donations.confirmReceipt(
         donationId: 'don-food-active',
-        actorId: 'user-sarah',
-      ),
-      throwsA(isA<AppException>()),
-    );
-  });
+        actorId: 'user-grace',
+        byNgo: true,
+      );
+      donation = await donations.findDonation('don-food-active');
+      expect(donation!.status, DonationStatus.received);
+      expect(donation.handoffExpiresAt, isNull);
+
+      await donations.completeDonation(
+        donationId: 'don-food-active',
+        actorId: 'user-grace',
+      );
+      donation = await donations.findDonation('don-food-active');
+      expect(donation!.status, DonationStatus.completed);
+      expect((await requestRow('req-food'))['quantity_fulfilled'], 28);
+
+      await expectLater(
+        donations.cancelDonation(
+          donationId: 'don-food-active',
+          actorId: 'user-sarah',
+          reason: 'No longer needed',
+        ),
+        throwsA(isA<AppException>()),
+      );
+    },
+  );
 
   test('cancelling an active handoff releases the NGO commitment', () async {
     await donations.cancelDonation(
       donationId: 'don-food-active',
       actorId: 'user-sarah',
+      reason: 'Pickup time no longer works',
     );
 
     final donation = await donations.findDonation('don-food-active');
@@ -171,9 +176,8 @@ void main() {
       RequestStatus.partiallyFulfilled.name,
     );
     expect(
-      (await notifications.listForUser('user-sarah')).any(
-        (item) => item.title == 'Donation cancelled',
-      ),
+      (await notifications.listForUser('user-sarah'))
+          .any((item) => item.title == 'Donation cancelled'),
       isTrue,
     );
 
@@ -185,43 +189,45 @@ void main() {
     );
   });
 
-  test('accepting a suggestion reserves quantity and opens a handoff', () async {
-    final created = await donations.createDonation(
-      donorId: 'user-sarah',
-      title: 'Warm coats',
-      category: ItemCategory.clothing,
-      description: 'Three clean adult coats.',
-      quantity: 3,
-      unit: 'jackets',
-      pickupAddress: '12 Green Street, Downtown',
-      lat: 5.6037,
-      lng: -0.1870,
-      actorId: 'user-sarah',
-    );
+  test(
+    'accepting a suggestion reserves quantity and opens a handoff',
+    () async {
+      final created = await donations.createDonation(
+        donorId: 'user-sarah',
+        title: 'Warm coats',
+        category: ItemCategory.clothing,
+        description: 'Three clean adult coats.',
+        quantity: 3,
+        unit: 'jackets',
+        pickupAddress: '12 Green Street, Downtown',
+        lat: 5.6037,
+        lng: -0.1870,
+        actorId: 'user-sarah',
+      );
 
-    final matches = await donations.matchesFor(created.id);
-    final target = matches.where((match) => match.request.id == 'req-jackets');
-    expect(target, isNotEmpty);
-    final storedId = target.first.storedId;
-    expect(storedId, isNotNull);
+      final matches = await donations.matchesFor(created.id);
+      final target = matches.where(
+        (match) => match.request.id == 'req-jackets',
+      );
+      expect(target, isNotEmpty);
+      final storedId = target.first.storedId;
+      expect(storedId, isNotNull);
 
-    await donations.acceptMatch(
-      donationId: created.id,
-      matchId: storedId!,
-      actorId: 'user-sarah',
-    );
+      await donations.acceptMatch(
+        donationId: created.id,
+        matchId: storedId!,
+        actorId: 'user-sarah',
+      );
 
-    final accepted = await donations.findDonation(created.id);
-    expect(accepted!.status, DonationStatus.awaitingPickup);
-    expect(accepted.assignedNgoId, 'ngo-warm');
-    expect(accepted.requestId, 'req-jackets');
-    expect(accepted.handoffExpiresAt, isNotNull);
-    expect(
-      accepted.handoffExpiresAt!.isAfter(DateTime.now()),
-      isTrue,
-    );
-    expect((await requestRow('req-jackets'))['quantity_fulfilled'], 7);
-  });
+      final accepted = await donations.findDonation(created.id);
+      expect(accepted!.status, DonationStatus.awaitingPickup);
+      expect(accepted.assignedNgoId, 'ngo-warm');
+      expect(accepted.requestId, 'req-jackets');
+      expect(accepted.handoffExpiresAt, isNotNull);
+      expect(accepted.handoffExpiresAt!.isAfter(DateTime.now()), isTrue);
+      expect((await requestRow('req-jackets'))['quantity_fulfilled'], 7);
+    },
+  );
 
   test('notifications can be marked read individually and in bulk', () async {
     expect(await notifications.unreadCount('user-sarah'), 1);

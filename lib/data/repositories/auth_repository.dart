@@ -14,12 +14,9 @@ import '../sync/remote_api.dart';
 
 class AuthRepository {
   // ignore: prefer_initializing_formals
-  AuthRepository(
-    this._db, {
-    FirebaseAuthService? firebase,
-    RemoteApi? remote,
-  }) : _firebase = firebase, // ignore: prefer_initializing_formals
-       _remote = remote; // ignore: prefer_initializing_formals
+  AuthRepository(this._db, {FirebaseAuthService? firebase, RemoteApi? remote})
+    : _firebase = firebase, // ignore: prefer_initializing_formals
+      _remote = remote; // ignore: prefer_initializing_formals
 
   final AppDatabase _db;
   final FirebaseAuthService? _firebase;
@@ -109,8 +106,7 @@ class AuthRepository {
       );
     }
 
-    final iterations =
-        (row['password_iterations'] as num?)?.toInt() ?? 12000;
+    final iterations = (row['password_iterations'] as num?)?.toInt() ?? 12000;
     var valid = await verifyPasswordInBackground(
       password: password,
       salt: row['password_salt']! as String,
@@ -163,8 +159,7 @@ class AuthRepository {
     }
 
     if (!valid) {
-      final attempts =
-          ((row['failed_attempts'] as num?)?.toInt() ?? 0) + 1;
+      final attempts = ((row['failed_attempts'] as num?)?.toInt() ?? 0) + 1;
       final lock = attempts >= maxLoginAttempts
           ? now.add(lockoutDuration)
           : null;
@@ -463,8 +458,7 @@ class AuthRepository {
       field: 'firebase_uid',
       value: uid,
     );
-    if (data == null ||
-        (data['email'] as String?)?.toLowerCase() != email) {
+    if (data == null || (data['email'] as String?)?.toLowerCase() != email) {
       throw const AppException(
         'Your profile is still syncing from another device. '
         'Try again in a moment.',
@@ -564,9 +558,9 @@ class AuthRepository {
     final remote = _remote;
     if (remote == null || !remote.isConfigured) return false;
     try {
-      return await remote
-          .administratorExists()
-          .timeout(const Duration(seconds: 8));
+      return await remote.administratorExists().timeout(
+        const Duration(seconds: 8),
+      );
     } catch (_) {
       // Permissive on failure: the server still refuses a second admin, and a
       // transient error must not block a genuine first-run on a new workspace.
@@ -632,10 +626,7 @@ class AuthRepository {
       );
       createdFreshAccount = created.success;
       if (!created.success && created.errorCode == 'email-already-in-use') {
-        created = await firebase.signIn(
-          email: normalized,
-          password: password,
-        );
+        created = await firebase.signIn(email: normalized, password: password);
         if (!created.success) {
           await firebase.signOut();
           throw const AppException(
@@ -724,9 +715,9 @@ class AuthRepository {
     if (firebaseUid != null && remote != null && remote.isConfigured) {
       var claimed = false;
       try {
-        claimed = await remote
-            .claimAdministratorBootstrap()
-            .timeout(const Duration(seconds: 10));
+        claimed = await remote.claimAdministratorBootstrap().timeout(
+          const Duration(seconds: 10),
+        );
       } catch (_) {
         claimed = false;
       }
@@ -815,6 +806,65 @@ class AuthRepository {
       limit: 1,
     );
     return AppUser.fromMap(created.first);
+  }
+
+  /// Updates the editable parts of a profile.
+  ///
+  /// Donations and requests store their own copy of the pickup address and
+  /// coordinates, so editing a profile never rewrites history.
+  Future<AppUser> updateProfile({
+    required String userId,
+    required String name,
+    String? phone,
+    String? address,
+    String? photoUrl,
+    double? lat,
+    double? lng,
+  }) async {
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) {
+      throw const AppException('Please enter your name.');
+    }
+    final rows = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw const AppException('Profile not found.');
+    }
+    final now = DateTime.now();
+    await _db.db.update(
+      'users',
+      {
+        'name': trimmedName,
+        'phone': phone?.trim(),
+        'address': address?.trim(),
+        'photo_url': photoUrl,
+        'lat': lat,
+        'lng': lng,
+        'updated_at': serializeDate(now),
+      },
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+    await _enqueueUserSync(userId);
+    await _db.recordAudit(
+      actorId: userId,
+      action: 'profile.updated',
+      entityType: 'user',
+      entityId: userId,
+      details: 'Profile details were updated.',
+    );
+    _db.notifyChanged();
+    final updated = await _db.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    return AppUser.fromMap(updated.first);
   }
 
   Future<void> _enqueueUserSync(
@@ -1077,8 +1127,7 @@ class AuthRepository {
         'Ask an administrator to reset it.',
       );
     }
-    final iterations =
-        (row['password_iterations'] as num?)?.toInt() ?? 12000;
+    final iterations = (row['password_iterations'] as num?)?.toInt() ?? 12000;
     final valid = await verifyPasswordInBackground(
       password: recoveryAnswer.trim().toLowerCase(),
       salt: answerSalt,
@@ -1144,8 +1193,7 @@ class AuthRepository {
       throw const AppException('Account not found.');
     }
     final row = rows.first;
-    final iterations =
-        (row['password_iterations'] as num?)?.toInt() ?? 12000;
+    final iterations = (row['password_iterations'] as num?)?.toInt() ?? 12000;
     final valid = await verifyPasswordInBackground(
       password: currentPassword,
       salt: row['password_salt']! as String,
@@ -1236,11 +1284,7 @@ class AuthRepository {
       where: 'id = ?',
       whereArgs: [userId],
     );
-    await _db.db.delete(
-      'sessions',
-      where: 'user_id = ?',
-      whereArgs: [userId],
-    );
+    await _db.db.delete('sessions', where: 'user_id = ?', whereArgs: [userId]);
     await _db.addNotification(
       userId: userId,
       title: 'Password reset by an administrator',

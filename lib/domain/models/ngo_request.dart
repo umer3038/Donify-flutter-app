@@ -14,6 +14,9 @@ class NgoRequest {
     required this.urgency,
     required this.status,
     required this.description,
+    this.pickupAddress = '',
+    this.lat,
+    this.lng,
     this.neededBy,
     this.createdAt,
     this.updatedAt,
@@ -29,6 +32,9 @@ class NgoRequest {
   final Urgency urgency;
   final RequestStatus status;
   final String description;
+  final String pickupAddress;
+  final double? lat;
+  final double? lng;
   final DateTime? neededBy;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -53,6 +59,9 @@ class NgoRequest {
     urgency: Urgency.parse(map['urgency'] as String?),
     status: RequestStatus.parse(map['status'] as String?),
     description: (map['description'] as String?) ?? '',
+    pickupAddress: (map['pickup_address'] as String?) ?? '',
+    lat: (map['lat'] as num?)?.toDouble(),
+    lng: (map['lng'] as num?)?.toDouble(),
     neededBy: parseDate(map['needed_by']),
     createdAt: parseDate(map['created_at']),
     updatedAt: parseDate(map['updated_at']),
@@ -69,6 +78,9 @@ class NgoRequest {
     'urgency': urgency.name,
     'status': status.name,
     'description': description,
+    'pickup_address': pickupAddress,
+    'lat': lat,
+    'lng': lng,
     'needed_by': serializeDate(neededBy),
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt),
