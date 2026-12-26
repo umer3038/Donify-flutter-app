@@ -92,6 +92,104 @@ function cleanItem(raw) {
   return item;
 }
 
+const WORKERS_AI_PROMPT = `${PROMPT}
+Return only one JSON object in exactly this shape:
+{"items":[{"title":"Rice","category":"food","quantity":20,"unit":"kg","condition":"Good"}]}
+"condition" is optional. No markdown fences and no explanation.`;
+
+function extractJson(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return null;
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+function cleanItems(parsed) {
+  return parsed && Array.isArray(parsed.items)
+    ? parsed.items.slice(0, MAX_ITEMS).map(cleanItem).filter(Boolean)
+    : [];
+}
+
+async function askGemini(env, apiKey, text) {
+  const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const endpoint =
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: PROMPT }] },
+        contents: [{ role: 'user', parts: [{ text }] }],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseSchema: SCHEMA,
+        },
+      }),
+    });
+  } catch {
+    console.error('Gemini could not be reached.');
+    return null;
+  }
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    console.error(
+      `Gemini answered ${response.status} for model ${model}: ` +
+        detail.slice(0, 500),
+    );
+    return null;
+  }
+
+  try {
+    const data = await response.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    return extractJson(raw);
+  } catch {
+    console.error('Gemini returned an unreadable answer.');
+    return null;
+  }
+}
+
+async function askWorkersAi(env, text) {
+  if (!env.AI || typeof env.AI.run !== 'function') return null;
+  const model =
+    env.WORKERS_AI_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+  let result;
+  try {
+    result = await env.AI.run(model, {
+      messages: [
+        { role: 'system', content: WORKERS_AI_PROMPT },
+        { role: 'user', content: text },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0,
+      max_tokens: 512,
+    });
+  } catch (error) {
+    console.error(
+      `Workers AI failed for ${model}: ` +
+        String(error?.message ?? error).slice(0, 300),
+    );
+    return null;
+  }
+  const parsed = extractJson(result?.response ?? result);
+  if (!parsed) console.error('Workers AI returned an unreadable answer.');
+  return parsed;
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(env, request);
@@ -107,9 +205,6 @@ export default {
     const apiKey = String(env.GEMINI_API_KEY ?? '')
       .trim()
       .replace(/^["']|["']$/g, '');
-    if (!apiKey) {
-      return json({ error: 'The proxy has no key.' }, 500, cors);
-    }
 
     let text = '';
     try {
@@ -125,62 +220,26 @@ export default {
       return json({ error: 'The text is too long.' }, 413, cors);
     }
 
-    const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-    const endpoint =
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-
-    let response;
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: PROMPT }] },
-          contents: [{ role: 'user', parts: [{ text }] }],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: 'application/json',
-            responseSchema: SCHEMA,
-          },
-        }),
-      });
-    } catch {
-      return json({ error: 'The AI service could not be reached.' }, 502, cors);
+    // Gemini first when a key is stored; Workers AI is the keyless backup, so
+    // the reader keeps answering if the Gemini key is missing or rejected.
+    let parsed = null;
+    let provider = '';
+    if (apiKey) {
+      parsed = await askGemini(env, apiKey, text);
+      if (parsed) provider = 'gemini';
     }
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      console.error(
-        `Gemini answered ${response.status} for model ${model}: ` +
-          detail.slice(0, 500),
-      );
+    if (!parsed) {
+      parsed = await askWorkersAi(env, text);
+      if (parsed) provider = 'workers-ai';
+    }
+    if (!parsed) {
       return json(
-        {
-          error: 'The AI service answered with an error.',
-          upstreamStatus: response.status,
-        },
+        { error: 'The AI service answered with an error.' },
         502,
         cors,
       );
     }
 
-    let parsed;
-    try {
-      const data = await response.json();
-      const raw =
-        data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      parsed = JSON.parse(raw);
-    } catch {
-      return json({ error: 'The AI answer was not usable JSON.' }, 502, cors);
-    }
-
-    const items = Array.isArray(parsed.items)
-      ? parsed.items.slice(0, MAX_ITEMS).map(cleanItem).filter(Boolean)
-      : [];
-
-    return json({ items }, 200, cors);
+    return json({ items: cleanItems(parsed), provider }, 200, cors);
   },
 };

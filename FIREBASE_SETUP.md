@@ -103,7 +103,8 @@ writes behind Cloud Functions or a trusted server before a public launch.
 single-page rewrite:
 
 ```bash
-flutter build web --release
+flutter build web --release \
+  --dart-define=DONIFY_AI_URL=https://donify-parse.donify35.workers.dev/parse
 firebase deploy --only hosting --project donify-c35ab
 ```
 
@@ -118,10 +119,10 @@ flutter pub get
 flutter run -d chrome
 ```
 
-On first launch after the upgrade, existing installs migrate SQLite to schema
-v4 (Firebase UID, cooldowns, tombstones, demo cleanup) without losing real
-accounts or content. The old demo workspace is removed and tombstoned so it
-cannot be restored by sync.
+On first launch after an upgrade, existing installs migrate SQLite to the
+current schema (v10: Firebase UID, cooldowns, tombstones, demo cleanup, user
+directory) without losing real accounts or content. The old demo workspace is
+removed and tombstoned so it cannot be restored by sync.
 
 ## How sync works
 
@@ -209,7 +210,7 @@ queued before sign-in simply stay in `sync_outbox`.
 
 ## Verification
 
-`flutter analyze`, `flutter test` (55 tests) and `flutter build web --release`
+`flutter analyze`, `flutter test` (115 tests) and `flutter build web --release`
 pass. Against `donify-c35ab`, the following were confirmed with real network
 calls:
 

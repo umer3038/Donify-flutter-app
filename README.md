@@ -266,8 +266,9 @@ There are two readers, in this order:
 
 1. **AI reader (optional).** The sentence goes to a small Cloudflare Worker
    (`worker/gemini-parse`) that calls Gemini with a key stored inside the
-   Worker. The key is a secret and is never in the app, so a copied build cannot
-   leak it. See `worker/gemini-parse/README.md` for the free setup steps.
+   Worker, with a keyless Workers AI backup on the free Cloudflare allowance.
+   Neither key nor account detail is in the app, so a copied build cannot leak
+   it. See `worker/gemini-parse/README.md` for the free setup steps.
 2. **Local word list.** If no endpoint is set, the call fails, or the answer is
    unusable, `DonationTextParser` reads the text on the device. It knows common
    goods in the six categories, digits and number words (“a dozen”), units, and
@@ -278,7 +279,7 @@ Enable the AI reader at build time:
 
 ```bash
 flutter build web --release \
-  --dart-define=DONIFY_AI_URL=https://donify-parse.your-name.workers.dev/parse
+  --dart-define=DONIFY_AI_URL=https://donify-parse.donify35.workers.dev/parse
 ```
 
 Without that flag the app is fully local. The Worker accepts 3–600 characters,
@@ -286,9 +287,10 @@ returns at most 5 items, drops any item with an unknown category, and the app
 re-checks every field before it fills the form.
 
 The free tier has no bank card, but it has limits: 100,000 Worker requests per
-day, a daily Gemini quota per model, and Google may use free-tier prompts to
-improve its products. The app tells the donor when the AI reader is on. The
-sentence leaves the phone only in that mode.
+day, a daily Workers AI allowance, and a daily Gemini quota per model when a
+key is stored. Google may use free-tier Gemini prompts to improve its products.
+The app tells the donor when the AI reader is on. The sentence leaves the
+phone only in that mode.
 
 ## Automation limits
 
@@ -349,7 +351,8 @@ The project `donify-c35ab` is wired in and was exercised end to end:
 single-page rewrite.
 
 ```bash
-flutter build web --release
+flutter build web --release \
+  --dart-define=DONIFY_AI_URL=https://donify-parse.donify35.workers.dev/parse
 firebase deploy --only hosting --project donify-c35ab
 firebase deploy --only firestore:rules --project donify-c35ab   # optional
 ```
