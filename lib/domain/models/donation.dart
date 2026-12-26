@@ -27,6 +27,11 @@ class Donation {
     this.cancelledAt,
     this.cancelledBy,
     this.pointsAwarded = false,
+    this.proofPhoto,
+    this.proofNote,
+    this.proofAt,
+    this.pickupPhoto,
+    this.pickupAt,
     this.createdAt,
     this.updatedAt,
   });
@@ -55,6 +60,15 @@ class Donation {
   final DateTime? cancelledAt;
   final String? cancelledBy;
   final bool pointsAwarded;
+
+  /// Proof of delivery: the image is a `data:` URI, the note is short text.
+  final String? proofPhoto;
+  final String? proofNote;
+  final DateTime? proofAt;
+
+  /// Photo the donor takes when the items leave for the NGO.
+  final String? pickupPhoto;
+  final DateTime? pickupAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -69,6 +83,16 @@ class Donation {
   String get statusLabel => isPartiallyFulfilled && status.isOpen
       ? 'Partially fulfilled'
       : status.label;
+
+  /// True when the NGO recorded a photo or a note as proof of delivery.
+  bool get hasProof =>
+      (proofPhoto?.isNotEmpty ?? false) || (proofNote?.isNotEmpty ?? false);
+
+  /// True when the donor recorded a photo of the pickup.
+  bool get hasPickupPhoto => pickupPhoto?.isNotEmpty ?? false;
+
+  /// True when the NGO recorded a photo of the items it received.
+  bool get hasReceivedPhoto => proofPhoto?.isNotEmpty ?? false;
 
   bool get isScheduled =>
       source == DonationSource.scheduled ||
@@ -100,6 +124,11 @@ class Donation {
     cancelledAt: parseDate(map['cancelled_at']),
     cancelledBy: map['cancelled_by'] as String?,
     pointsAwarded: (map['points_awarded'] as int? ?? 0) == 1,
+    proofPhoto: map['proof_photo'] as String?,
+    proofNote: map['proof_note'] as String?,
+    proofAt: parseDate(map['proof_at']),
+    pickupPhoto: map['pickup_photo'] as String?,
+    pickupAt: parseDate(map['pickup_at']),
     createdAt: parseDate(map['created_at']),
     updatedAt: parseDate(map['updated_at']),
   );
@@ -129,6 +158,11 @@ class Donation {
     'cancelled_at': serializeDate(cancelledAt),
     'cancelled_by': cancelledBy,
     'points_awarded': pointsAwarded ? 1 : 0,
+    'proof_photo': proofPhoto,
+    'proof_note': proofNote,
+    'proof_at': serializeDate(proofAt),
+    'pickup_photo': pickupPhoto,
+    'pickup_at': serializeDate(pickupAt),
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt),
   };

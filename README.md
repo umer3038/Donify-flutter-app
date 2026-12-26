@@ -55,7 +55,12 @@ workspace and everyone else to their donor or partner dashboard.
   date, time, category, quantity and optional end date. Donors can pause,
   resume, edit, delete and run schedules manually.
 - **Auto-donation rules** — category/urgency/quantity rules with a monthly cap
-  and a 24-hour cooldown, evaluated by the in-app automation engine.
+  and a 24-hour cooldown, evaluated by the in-app automation engine. Each rule
+  has one of three modes: **notify only** (a note such as "3 food requests fit
+  your rule. Donate now?" and no donation), **draft** (a donation the donor
+  reviews and sends), or **auto-queue** (a queued donation at once). The rule
+  sheet also shows a live preview of what the rule would do right now; the
+  preview writes nothing.
 - **Explainable matching** — deterministic ranking by category fit, quantity
   coverage, urgency, distance, deadline pressure and preferred NGO, with the
   reasons shown in the UI.
@@ -149,9 +154,10 @@ talks to the database directly.
 
 ### Schema migrations
 
-`AppDatabase.schemaVersion` is **4**. Version 1–3 databases are upgraded in
+`AppDatabase.schemaVersion` is **9**. Version 1–8 databases are upgraded in
 place: security columns, Firebase UIDs, match/notification timestamps, NGO
-category cooldowns and sync tombstones are added. Version 4 removes the demo
+category cooldowns, sync tombstones, the auto-rule notify mode, and (v9) the
+per-factor match breakdown plus the shared `matching_config` row are added. Version 4 removes the demo
 workspace that older releases seeded (identified by stable demo ids) and writes
 tombstones so it cannot be restored by sync. Real accounts, donations and
 notifications created after the upgrade are preserved.
@@ -206,8 +212,9 @@ The workflow at the workspace root (`.github/workflows/ci.yml`) runs
 | `ngo_requests` | needs with category, quantity, urgency, deadline, status |
 | `donations` | gifts, assignment, lifecycle status, handoff expiry, provenance |
 | `schedules` | recurring or one-time giving plans and their next run |
-| `auto_rules` | automation triggers for a donor |
-| `matches` | scored donation ↔ NGO request pairs with reasons |
+| `auto_rules` | category/urgency/distance triggers for a donor with a notify/draft/queue mode |
+| `matches` | scored donation ↔ NGO request pairs with reasons and a factor breakdown |
+| `matching_config` | one shared row with the five match weights |
 | `sessions` | persisted sign-in |
 | `notifications` | per-user in-app notifications and read state |
 | `audit_logs` | administrative and automated changes |
@@ -215,13 +222,83 @@ The workflow at the workspace root (`.github/workflows/ci.yml`) runs
 | `sync_tombstones` | deleted remote rows that must not be resurrected |
 | `sync_outbox` | queued writes for Firebase or another backend |
 
+## Match scoring
+
+Every donation ↔ NGO request pair gets a score from 0 to 100. The score is a
+weighted sum of five factors, each stored between 0 and 1 in
+`matches.factors`:
+
+| Factor | Default weight | How it is measured |
+| --- | --- | --- |
+| Distance | 30% | Haversine km, full marks at 0 km, 0 at 10 km |
+| Category | 25% | 1 when the categories are the same, else 0 |
+| Quantity | 20% | 1 when the offer equals the remaining need, less for a much bigger or smaller offer |
+| Urgency | 15% | Request urgency (70%) plus how close the needed-by date is (30%) |
+| Reliability | 10% | Share of the partner's assigned donations that completed; 0.6 for a new partner |
+
+Hard filters run before scoring: only open requests, verified and active
+partners, no partner inside a category cooldown, no partner farther than 10 km,
+and (by default) the same category.
+
+Weights live in the single `matching_config` row and are editable on
+**Admin → Matching**. They are saved as shares that add up to 100%, so the score
+keeps its 0–100 scale. The same screen lists the newest stored matches with
+their factor breakdown, and the Overview card shows the average of those
+scores.
+
+Matching runs on the device. Two limits follow from that, both accepted for a
+zero-cost deployment: a signed-in client could write its own score, and a
+partner can recompute the score itself, so a false score gains nothing; and
+there is no server push, so a partner sees a new donation when the app opens or
+is online. Real server-side ranking, top-5 notification order and the AI
+explanations need Cloud Functions, which need the paid Blaze plan.
+
+## Reading text into a donation
+
+At the top of **Post a donation**, the donor can type one line in their own
+words, for example “20 kg of rice and 5 gently used blankets”. The app reads it
+into a list of items. The donor taps **Use** on one item to fill the title,
+category, quantity, unit, condition and description, checks the fields, then
+presses **Post donation**. Nothing posts by itself, and each item becomes its
+own donation.
+
+There are two readers, in this order:
+
+1. **AI reader (optional).** The sentence goes to a small Cloudflare Worker
+   (`worker/gemini-parse`) that calls Gemini with a key stored inside the
+   Worker. The key is a secret and is never in the app, so a copied build cannot
+   leak it. See `worker/gemini-parse/README.md` for the free setup steps.
+2. **Local word list.** If no endpoint is set, the call fails, or the answer is
+   unusable, `DonationTextParser` reads the text on the device. It knows common
+   goods in the six categories, digits and number words (“a dozen”), units, and
+   the three condition words. It never guesses a category: text with no known
+   item gives an empty list and the donor fills the form by hand.
+
+Enable the AI reader at build time:
+
+```bash
+flutter build web --release \
+  --dart-define=DONIFY_AI_URL=https://donify-parse.your-name.workers.dev/parse
+```
+
+Without that flag the app is fully local. The Worker accepts 3–600 characters,
+returns at most 5 items, drops any item with an unknown category, and the app
+re-checks every field before it fills the form.
+
+The free tier has no bank card, but it has limits: 100,000 Worker requests per
+day, a daily Gemini quota per model, and Google may use free-tier prompts to
+improve its products. The app tells the donor when the AI reader is on. The
+sentence leaves the phone only in that mode.
+
 ## Automation limits
 
 Due schedules, stale handoffs and auto rules are evaluated at launch, on resume,
 once a minute while the app is in the foreground, and from explicit “Run now”
 buttons. Runs are idempotent: schedule runs are keyed by
 `(schedule_id, scheduled_for)` with a unique index, and auto rules use a 24-hour
-cooldown recorded in the audit log. Execution while the app is fully terminated
+cooldown recorded in the audit log (`automation.queued` or
+`automation.notified`). A notify-only rule sends at most one note per rule per
+day, and that note does not use the monthly donation limit. Execution while the app is fully terminated
 is **not** promised; that needs platform background scheduling and a backend.
 
 ## Tests
@@ -238,8 +315,17 @@ is **not** promised; that needs platform background scheduling and a backend.
   upload after a write and outbox replay against an in-memory remote.
 - `test/cooldown_test.dart` — one-hour category block, close/fulfil triggers and
   release when a request reopens.
-- `test/matching_service_test.dart` — ranking, hard filters, preferred NGO bonus,
-  score bounds and explanations.
+- `test/matching_service_test.dart` — the five factors, their weights, hard
+  filters (unverified, inactive, closed, cooling down, 10 km), ranking, preferred
+  NGO tie-break, score bounds and explanations.
+- `test/match_weights_test.dart` — default and stored weights, scaling to 100%,
+  fallbacks, JSON round trip and the cached values.
+- `test/donation_text_parser_test.dart` — the local word list: numbers, units,
+  several items in one sentence, titles, conditions, category guesses and text
+  it cannot read.
+- `test/donation_parse_service_test.dart` — AI answer mapping, request shape
+  with no key on the device, and fallback to the word list on error, bad JSON
+  or unusable items.
 - `test/schedule_calculator_test.dart` — cadence, same-day handling, one-time
   expiry and end dates.
 - `test/automation_test.dart` — due-schedule materialisation, idempotency, manual

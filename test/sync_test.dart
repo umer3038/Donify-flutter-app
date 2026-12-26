@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:donify/core/enums.dart';
+import 'package:donify/core/formatting.dart';
 import 'package:donify/data/db/app_database.dart';
 import 'package:donify/data/repositories/auth_repository.dart';
 import 'package:donify/data/repositories/schedule_repository.dart';
@@ -17,9 +18,23 @@ class FakeRemote implements RemoteApi {
 
   bool failing;
   bool ready = true;
+
   /// Whether the shared workspace already has an administrator.
   bool adminExists = false;
   final List<SyncOperation> pushed = [];
+
+  /// The Firebase account SyncService should treat as signed in.
+  String? currentUid;
+
+  /// Records the visibility scope of every pull request.
+  final List<({String entityType, bool allUsers, String? ownUserId})>
+  pullCalls = [];
+  final List<({bool allUsers, String? ownUserId})> watchCalls = [];
+  bool? watchAllUsers;
+  String? watchOwnUserId;
+
+  /// The `since` value of every pull request, in call order.
+  final List<DateTime?> pullSince = [];
   final Map<String, RemoteChange> documents = {};
   final StreamController<RemoteChange> _changes =
       StreamController<RemoteChange>.broadcast();
@@ -36,6 +51,9 @@ class FakeRemote implements RemoteApi {
   bool get isReady => ready;
 
   @override
+  String? get currentUserId => currentUid;
+
+  @override
   Stream<bool> get readyChanges => const Stream<bool>.empty();
 
   @override
@@ -48,18 +66,28 @@ class FakeRemote implements RemoteApi {
   Future<List<Map<String, Object?>>> pull({
     required String entityType,
     DateTime? since,
-  }) async => [
-    for (final change in documents.values)
-      if (change.entityType == entityType)
-        {
-          ...change.data,
-          'entity_id': change.entityId,
-          'updated_at': change.updatedAt?.toUtc().toIso8601String(),
-          'deleted_at': change.deleted
-              ? change.updatedAt?.toUtc().toIso8601String()
-              : null,
-        },
-  ];
+    bool allUsers = true,
+    String? ownUserId,
+  }) async {
+    pullSince.add(since);
+    pullCalls.add((
+      entityType: entityType,
+      allUsers: allUsers,
+      ownUserId: ownUserId,
+    ));
+    return [
+      for (final change in documents.values)
+        if (change.entityType == entityType)
+          {
+            ...change.data,
+            'entity_id': change.entityId,
+            'updated_at': change.updatedAt?.toUtc().toIso8601String(),
+            'deleted_at': change.deleted
+                ? change.updatedAt?.toUtc().toIso8601String()
+                : null,
+          },
+    ];
+  }
 
   @override
   Future<Map<String, Object?>?> fetch({
@@ -86,7 +114,12 @@ class FakeRemote implements RemoteApi {
   }
 
   @override
-  Stream<RemoteChange> watchChanges() => _changes.stream;
+  Stream<RemoteChange> watchChanges({bool allUsers = true, String? ownUserId}) {
+    watchAllUsers = allUsers;
+    watchOwnUserId = ownUserId;
+    watchCalls.add((allUsers: allUsers, ownUserId: ownUserId));
+    return _changes.stream;
+  }
 
   @override
   Future<bool> claimAdministratorBootstrap() async => true;
@@ -125,9 +158,7 @@ void main() {
   late SyncService sync;
 
   setUp(() async {
-    database = await openSeededDatabase(
-      factory: databaseFactoryFfiNoIsolate,
-    );
+    database = await openSeededDatabase(factory: databaseFactoryFfiNoIsolate);
     remote = FakeRemote();
     sync = SyncService(database: database, remote: remote);
   });
@@ -257,24 +288,95 @@ void main() {
     );
     await waitForApply();
 
-    expect((await scheduleRow('sch-weekly'))['title'], 'Synced from another device');
+    expect(
+      (await scheduleRow('sch-weekly'))['title'],
+      'Synced from another device',
+    );
 
     final stale = DateTime.now().subtract(const Duration(days: 1));
     remote.send(
       RemoteChange(
         entityType: 'schedule',
         entityId: 'sch-weekly',
-        data: {
-          'title': 'Stale copy',
-          'updated_at': stale.toIso8601String(),
-        },
+        data: {'title': 'Stale copy', 'updated_at': stale.toIso8601String()},
         updatedAt: stale,
       ),
     );
     await waitForApply();
 
-    expect((await scheduleRow('sch-weekly'))['title'], 'Synced from another device');
+    expect(
+      (await scheduleRow('sch-weekly'))['title'],
+      'Synced from another device',
+    );
   });
+
+  test('a remote profile update keeps the rows that belong to the user', () async {
+    final before = await database.db.query(
+      'donations',
+      where: 'donor_id = ?',
+      whereArgs: ['user-sarah'],
+    );
+    expect(before, isNotEmpty);
+
+    final local = (await database.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: ['user-sarah'],
+      limit: 1,
+    )).single;
+    final newer = DateTime.now().add(const Duration(minutes: 5));
+
+    final changed = await database.applyRemoteRow(
+      entityType: 'user',
+      entityId: 'user-sarah',
+      data: {
+        ...local,
+        'name': 'Sarah M.',
+        'updated_at': newer.toIso8601String(),
+      },
+      updatedAt: newer,
+    );
+    expect(changed, isTrue);
+
+    // The old REPLACE path deleted the user row to recreate it, and that delete
+    // cascaded into the donations, matches and sessions of the same user.
+    final after = await database.db.query(
+      'donations',
+      where: 'donor_id = ?',
+      whereArgs: ['user-sarah'],
+    );
+    expect(after.length, before.length);
+    expect((await database.db.query('users')).length, greaterThan(0));
+  });
+
+  test(
+    'a pull remembers a cursor so the next pull asks only for new rows',
+    () async {
+      final newer = DateTime.now().add(const Duration(minutes: 5));
+      remote.send(
+        RemoteChange(
+          entityType: 'donation',
+          entityId: 'don-cursor',
+          data: {'updated_at': newer.toUtc().toIso8601String()},
+          updatedAt: newer,
+        ),
+      );
+
+      await sync.pullAll();
+
+      final rows = await database.db.query(
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['pull_since_donation'],
+      );
+      expect(rows, isNotEmpty);
+
+      remote.pullSince.clear();
+      await sync.pullAll();
+
+      expect(remote.pullSince.any((since) => since != null), isTrue);
+    },
+  );
 
   test('remote deletions remove local rows and leave a tombstone', () async {
     await sync.start();
@@ -338,73 +440,79 @@ void main() {
     expect(report.remaining, 0);
   });
 
-  test('a failed upload stays queued with an error and attempt count', () async {
-    final schedules = ScheduleRepository(database);
-    await schedules.createSchedule(
-      donorId: 'user-sarah',
-      title: 'Offline canned goods run',
-      category: ItemCategory.essentials,
-      description: 'Queued while the device has no connection.',
-      quantity: 4,
-      unit: 'bags',
-      pickupAddress: '12 Market Street',
-      recurrence: ScheduleRecurrence.monthly,
-      timeMinutes: 8 * 60,
-      startsOn: DateTime.now(),
-      autoMatch: false,
-      autoQueue: false,
-    );
-    remote.failing = true;
+  test(
+    'a failed upload stays queued with an error and attempt count',
+    () async {
+      final schedules = ScheduleRepository(database);
+      await schedules.createSchedule(
+        donorId: 'user-sarah',
+        title: 'Offline canned goods run',
+        category: ItemCategory.essentials,
+        description: 'Queued while the device has no connection.',
+        quantity: 4,
+        unit: 'bags',
+        pickupAddress: '12 Market Street',
+        recurrence: ScheduleRecurrence.monthly,
+        timeMinutes: 8 * 60,
+        startsOn: DateTime.now(),
+        autoMatch: false,
+        autoQueue: false,
+      );
+      remote.failing = true;
 
-    final report = await sync.flush();
+      final report = await sync.flush();
 
-    expect(report.online, isTrue);
-    expect(report.pushed, 0);
-    expect(report.remaining, greaterThan(0));
+      expect(report.online, isTrue);
+      expect(report.pushed, 0);
+      expect(report.remaining, greaterThan(0));
 
-    final outbox = await database.db.query(
-      'sync_outbox',
-      where: 'synced_at IS NULL',
-    );
-    expect(outbox, isNotEmpty);
-    expect(outbox.first['attempts'], greaterThan(0));
-    expect(outbox.first['last_error'], isNotNull);
-  });
+      final outbox = await database.db.query(
+        'sync_outbox',
+        where: 'synced_at IS NULL',
+      );
+      expect(outbox, isNotEmpty);
+      expect(outbox.first['attempts'], greaterThan(0));
+      expect(outbox.first['last_error'], isNotNull);
+    },
+  );
 
-  test('a local write is uploaded without waiting for the periodic drain', () async {
-    await sync.start();
-    addTearDown(sync.stop);
-    await sync.flush();
-    expect(await sync.pendingCount(), 0);
-    remote.pushed.clear();
+  test(
+    'a local write is uploaded without waiting for the periodic drain',
+    () async {
+      await sync.start();
+      addTearDown(sync.stop);
+      await sync.flush();
+      expect(await sync.pendingCount(), 0);
+      remote.pushed.clear();
 
-    final schedules = ScheduleRepository(database);
-    await schedules.createSchedule(
-      donorId: 'user-sarah',
-      title: 'Auto-synced run',
-      category: ItemCategory.food,
-      description: 'Uploaded by the write-triggered flush.',
-      quantity: 6,
-      unit: 'boxes',
-      pickupAddress: '12 Market Street',
-      recurrence: ScheduleRecurrence.weekly,
-      timeMinutes: 11 * 60,
-      startsOn: DateTime.now(),
-      autoMatch: false,
-      autoQueue: false,
-    );
+      final schedules = ScheduleRepository(database);
+      await schedules.createSchedule(
+        donorId: 'user-sarah',
+        title: 'Auto-synced run',
+        category: ItemCategory.food,
+        description: 'Uploaded by the write-triggered flush.',
+        quantity: 6,
+        unit: 'boxes',
+        pickupAddress: '12 Market Street',
+        recurrence: ScheduleRecurrence.weekly,
+        timeMinutes: 11 * 60,
+        startsOn: DateTime.now(),
+        autoMatch: false,
+        autoQueue: false,
+      );
 
-    // Let the 800 ms write debounce fire.
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
+      // Let the 800 ms write debounce fire.
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
 
-    expect(
-      remote.pushed.any(
-        (operation) => operation.payload['title'] == 'Auto-synced run',
-      ),
-      isTrue,
-    );
-    expect(await sync.pendingCount(), 0);
-  });
+      expect(
+        remote.pushed.any(
+          (operation) => operation.payload['title'] == 'Auto-synced run',
+        ),
+        isTrue,
+      );
+      expect(await sync.pendingCount(), 0);
+    },
+  );
 
   test('first-run seed is queued for sync without credentials', () async {
     expect(await sync.pendingCount(), greaterThan(30));
@@ -441,20 +549,247 @@ void main() {
     expect(operation.payload.containsKey('recovery_answer_salt'), isFalse);
   });
 
-  test('a remote administrator hides first-run setup on a fresh device', () async {
-    // The local mirror starts empty on a new device, but another device has
-    // already claimed the workspace, so setup must not be offered again.
-    final auth = AuthRepository(database, remote: remote);
-    expect(await auth.hasAdministrator(), isFalse);
+  test(
+    'a remote administrator hides first-run setup on a fresh device',
+    () async {
+      // The local mirror starts empty on a new device, but another device has
+      // already claimed the workspace, so setup must not be offered again.
+      final auth = AuthRepository(database, remote: remote);
+      expect(await auth.hasAdministrator(), isFalse);
 
-    remote.adminExists = true;
-    expect(await auth.administratorExistsEverywhere(), isTrue);
+      remote.adminExists = true;
+      expect(await auth.administratorExistsEverywhere(), isTrue);
 
-    // An offline build with no backend keeps the normal first-run behaviour.
-    final offline = AuthRepository(database);
-    expect(await offline.administratorExistsEverywhere(), isFalse);
+      // An offline build with no backend keeps the normal first-run behaviour.
+      final offline = AuthRepository(database);
+      expect(await offline.administratorExistsEverywhere(), isFalse);
 
-    remote.adminExists = false;
-    expect(await auth.administratorExistsEverywhere(), isFalse);
+      remote.adminExists = false;
+      expect(await auth.administratorExistsEverywhere(), isFalse);
+    },
+  );
+
+  Future<void> insertOnlineUser({
+    required String id,
+    required String firebaseUid,
+    required String email,
+    UserRole role = UserRole.donor,
+    AccountStatus status = AccountStatus.active,
+  }) async {
+    final now = serializeDate(DateTime.now());
+    await database.db.insert('users', {
+      'id': id,
+      'name': 'Online user',
+      'email': email,
+      'password_hash': 'not-used',
+      'password_salt': 'not-used',
+      'password_iterations': 12000,
+      'failed_attempts': 0,
+      'role': role.name,
+      'ngo_id': null,
+      'status': status.name,
+      'firebase_uid': firebaseUid,
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
+
+  Future<void> waitUntil(bool Function() condition) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (!condition() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  }
+
+  test('a donor only pulls and watches their own profile', () async {
+    await insertOnlineUser(
+      id: 'online-donor',
+      firebaseUid: 'uid-donor',
+      email: 'online-donor@example.org',
+    );
+    remote.currentUid = 'uid-donor';
+    remote.pullCalls.clear();
+
+    await sync.pullAll();
+
+    final userPull = remote.pullCalls
+        .where((call) => call.entityType == 'user')
+        .single;
+    expect(userPull.allUsers, isFalse);
+    expect(userPull.ownUserId, 'online-donor');
+    // Other collections are still shared with every signed-in account.
+    expect(
+      remote.pullCalls.any((call) => call.entityType == 'donation'),
+      isTrue,
+    );
+
+    await sync.start();
+    addTearDown(sync.stop);
+    expect(remote.watchAllUsers, isFalse);
+    expect(remote.watchOwnUserId, 'online-donor');
+
+    final watchesBefore = remote.watchCalls.length;
+    await sync.pullAll();
+    expect(remote.watchCalls.length, watchesBefore);
   });
+
+  test(
+    'an administrator pulls and watches the whole user collection',
+    () async {
+      await insertOnlineUser(
+        id: 'online-admin',
+        firebaseUid: 'uid-admin',
+        email: 'online-admin@example.org',
+        role: UserRole.admin,
+      );
+      remote.currentUid = 'uid-admin';
+      remote.pullCalls.clear();
+
+      await sync.start();
+      addTearDown(sync.stop);
+
+      final userPull = remote.pullCalls
+          .where((call) => call.entityType == 'user')
+          .single;
+      expect(userPull.allUsers, isTrue);
+      expect(remote.watchAllUsers, isTrue);
+    },
+  );
+
+  test('promotion to administrator widens the listener scope', () async {
+    await insertOnlineUser(
+      id: 'online-admin',
+      firebaseUid: 'uid-admin',
+      email: 'online-admin@example.org',
+    );
+    remote.currentUid = 'uid-admin';
+    await sync.start();
+    addTearDown(sync.stop);
+    expect(remote.watchAllUsers, isFalse);
+    expect(remote.watchCalls, hasLength(1));
+
+    final newer = DateTime.now().add(const Duration(minutes: 5));
+    await database.db.update(
+      'users',
+      {
+        'role': UserRole.admin.name,
+        'updated_at': serializeDate(newer.subtract(const Duration(minutes: 1))),
+      },
+      where: 'id = ?',
+      whereArgs: ['online-admin'],
+    );
+    final row = (await database.db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: ['online-admin'],
+      limit: 1,
+    )).single;
+    remote.send(
+      RemoteChange(
+        entityType: 'user',
+        entityId: 'online-admin',
+        data: {
+          ...row,
+          'role': UserRole.admin.name,
+          'updated_at': newer.toIso8601String(),
+        },
+        updatedAt: newer,
+      ),
+    );
+
+    await waitUntil(() => remote.watchAllUsers == true);
+    expect(remote.watchAllUsers, isTrue);
+    expect(remote.watchOwnUserId, 'online-admin');
+    expect(remote.watchCalls, hasLength(2));
+  });
+
+  test('profile writes keep the routing directory in step', () async {
+    // An active administrator is already registered on another device; only
+    // the lightweight directory row is needed to reach them.
+    final now = serializeDate(DateTime.now());
+    await database.enqueueSync(
+      entityType: 'user',
+      entityId: 'directory-admin',
+      operation: 'upsert',
+      payload: {
+        'id': 'directory-admin',
+        'role': UserRole.admin.name,
+        'status': AccountStatus.active.name,
+        'ngo_id': null,
+        'updated_at': now,
+      },
+    );
+    expect(await database.adminUserIds(), contains('directory-admin'));
+
+    final auth = AuthRepository(database);
+    final created = await auth.register(
+      name: 'New Partner',
+      email: 'partner@example.org',
+      password: 'pass123',
+      isNgo: true,
+      ngoName: 'New Partner Foundation',
+    );
+
+    final directory = (await database.db.query(
+      'user_directory',
+      where: 'id = ?',
+      whereArgs: [created.id],
+      limit: 1,
+    )).single;
+    expect(directory['role'], UserRole.ngoAdmin.name);
+    expect(directory['status'], AccountStatus.active.name);
+    expect(directory['ngo_id'], created.ngoId);
+    expect(directory.keys, isNot(contains('email')));
+    expect(directory.keys, isNot(contains('password_hash')));
+    expect(await database.userIdsForNgo(created.ngoId!), contains(created.id));
+
+    final queued = await database.db.query(
+      'sync_outbox',
+      where:
+          "entity_type = 'user_directory' AND entity_id = ? "
+          'AND synced_at IS NULL',
+      whereArgs: [created.id],
+      limit: 1,
+    );
+    expect(queued, hasLength(1));
+    final payload = SyncOperation.fromRow(queued.single).payload;
+    expect(payload['role'], UserRole.ngoAdmin.name);
+    expect(payload['ngo_id'], created.ngoId);
+    expect(payload.containsKey('email'), isFalse);
+    expect(payload.containsKey('password_hash'), isFalse);
+
+    final notes = await database.db.query(
+      'notifications',
+      where: 'user_id = ? AND title = ?',
+      whereArgs: ['directory-admin', 'New NGO application'],
+    );
+    expect(notes, hasLength(1));
+  });
+
+  test(
+    'a notification addressed to another account is not stored locally',
+    () async {
+      final applied = await database.applyRemoteRow(
+        entityType: 'notification',
+        entityId: 'note-stranger',
+        data: {
+          'id': 'note-stranger',
+          'user_id': 'someone-else',
+          'title': 'Private update',
+          'body': 'Meant for another account.',
+          'kind': 'system',
+          'created_at': serializeDate(DateTime.now()),
+          'updated_at': serializeDate(DateTime.now()),
+        },
+        updatedAt: DateTime.now().add(const Duration(minutes: 1)),
+      );
+      expect(applied, isFalse);
+      final rows = await database.db.query(
+        'notifications',
+        where: 'id = ?',
+        whereArgs: ['note-stranger'],
+      );
+      expect(rows, isEmpty);
+    },
+  );
 }

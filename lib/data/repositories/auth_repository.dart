@@ -12,6 +12,24 @@ import '../db/app_database.dart';
 import '../sync/firebase_auth_service.dart';
 import '../sync/remote_api.dart';
 
+class AdminPasswordResetOutcome {
+  const AdminPasswordResetOutcome({
+    required this.temporaryPassword,
+    required this.email,
+    required this.resetEmailSent,
+  });
+
+  /// Temporary password that works with this device's local sign-in mirror.
+  final String temporaryPassword;
+
+  /// Address the shared Firebase reset email was sent to, if any.
+  final String email;
+
+  /// Whether Firebase accepted the password reset email. When true the user
+  /// can choose a new password on any device from that link.
+  final bool resetEmailSent;
+}
+
 class AuthRepository {
   // ignore: prefer_initializing_formals
   AuthRepository(this._db, {FirebaseAuthService? firebase, RemoteApi? remote})
@@ -203,6 +221,7 @@ class AuthRepository {
       );
       upgrades['password_salt'] = salt;
       upgrades['password_iterations'] = currentPasswordIterations;
+      upgrades['updated_at'] = serializeDate(now);
     }
 
     // Link legacy local accounts to Firebase the first time they sign in
@@ -220,6 +239,10 @@ class AuthRepository {
           final verified = await _firebase.isEmailVerified();
           if (verified) {
             upgrades['firebase_uid'] = linked.uid;
+            // The remote profile must accept this write: without a newer
+            // timestamp the shared row would reject it as stale and other
+            // devices would never learn the Firebase link.
+            upgrades['updated_at'] = serializeDate(now);
           } else {
             pendingVerification = true;
             await _firebase.sendEmailVerification();
@@ -1052,7 +1075,7 @@ class AuthRepository {
       );
       if (isNgo) {
         final admins = await txn.query(
-          'users',
+          'user_directory',
           columns: ['id'],
           where: 'role = ? AND status = ?',
           whereArgs: [UserRole.admin.name, AccountStatus.active.name],
@@ -1250,7 +1273,25 @@ class AuthRepository {
 
   /// Administrator-initiated reset. Returns the temporary password that the
   /// administrator should hand to the user out of band.
+  ///
+  /// The local credential is only a mirror for this device: it cannot change
+  /// the password stored in Firebase Auth on the user's other devices. The
+  /// shared password is therefore reset through Firebase's password reset
+  /// email, which works on every device. [adminResetPasswordDetailed] also
+  /// reports whether that email could be sent so the UI does not promise a
+  /// cross-device reset that did not happen.
   Future<String> adminResetPassword({
+    required String userId,
+    required String actorId,
+  }) async {
+    final outcome = await adminResetPasswordDetailed(
+      userId: userId,
+      actorId: actorId,
+    );
+    return outcome.temporaryPassword;
+  }
+
+  Future<AdminPasswordResetOutcome> adminResetPasswordDetailed({
     required String userId,
     required String actorId,
   }) async {
@@ -1289,8 +1330,9 @@ class AuthRepository {
       userId: userId,
       title: 'Password reset by an administrator',
       body:
-          'Sign in with the temporary password you were given, then change it '
-          'from the account menu.',
+          'An administrator issued a temporary password for this device. If a '
+          'reset email arrived, use its link to choose a new password on your '
+          'other devices.',
       kind: NotificationKind.account,
     );
     await _db.recordAudit(
@@ -1300,12 +1342,17 @@ class AuthRepository {
       entityId: userId,
       details: 'Administrator issued a temporary password.',
     );
-    final email = rows.first['email'] as String?;
-    if (email != null && email.isNotEmpty) {
-      await _firebase?.sendPasswordResetEmail(email);
+    final email = (rows.first['email'] as String?) ?? '';
+    var resetEmailSent = false;
+    if (email.isNotEmpty) {
+      resetEmailSent = await _firebase?.sendPasswordResetEmail(email) ?? false;
     }
     _db.notifyChanged();
-    return temporary;
+    return AdminPasswordResetOutcome(
+      temporaryPassword: temporary,
+      email: email,
+      resetEmailSent: resetEmailSent,
+    );
   }
 
   Future<void> logout() async {

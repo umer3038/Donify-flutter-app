@@ -321,6 +321,7 @@ class ScheduleRepository {
     required double maxDistanceKm,
     required int monthlyLimit,
     required bool autoQueue,
+    bool notifyOnly = false,
   }) async {
     if (name.trim().isEmpty) {
       throw const AppException('Give the rule a short name.');
@@ -339,6 +340,7 @@ class ScheduleRepository {
       monthKey: _monthKey(now),
       monthCount: 0,
       autoQueue: autoQueue,
+      notifyOnly: notifyOnly,
       createdAt: now,
       updatedAt: now,
     );
@@ -374,6 +376,7 @@ class ScheduleRepository {
       monthKey: rule.monthKey,
       monthCount: rule.monthCount,
       autoQueue: rule.autoQueue,
+      notifyOnly: rule.notifyOnly,
       createdAt: rule.createdAt,
       updatedAt: DateTime.now(),
     );

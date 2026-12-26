@@ -61,6 +61,16 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    // Proof of delivery is stored on the donation document. Rules cannot match
+    // a local NGO id to a Firebase account, so the guard is simple: a proof can
+    // be recorded once, and after that no client can replace or erase it. Only
+    // an administrator can override. `get` tolerates missing fields, so older
+    // clients that do not send the proof fields keep working.
+    function hasProof(data) {
+      return data.get('proof_photo', null) != null
+        || data.get('proof_note', null) != null;
+    }
+
     // The first administrator claims the workspace exactly once. The document
     // is create-only, so two devices racing for setup cannot both win: the
     // loser's create is rejected because the document already exists.
@@ -86,7 +96,23 @@ service cloud.firestore {
     // accounts created while online. Legacy local-only profiles stay readable
     // but can only be changed by an administrator.
     match /donify_users/{userId} {
-      allow read: if signedIn();
+      // Profiles hold a name, email, phone and address, so they are not public
+      // to every account. A user reads their own profile; an administrator
+      // reads every profile (the admin screens need the full list). Legacy
+      // profiles created offline may keep a local document id, so ownership is
+      // also recognised through their linked `firebase_uid` (or, for an
+      // unlinked profile, the verified email address Firebase attests).
+      allow read: if signedIn()
+        && (
+          userId == request.auth.uid
+          || isAdmin()
+          || resource.data.firebase_uid == request.auth.uid
+          || (
+            resource.data.firebase_uid == null
+            && resource.data.email == request.auth.token.email
+            && request.auth.token.email_verified == true
+          )
+        );
       allow create: if signedIn()
         && (
           request.resource.data.role != 'admin'
@@ -121,12 +147,30 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Shared notification routing directory. It only holds each account's id,
+    // role, NGO link, active flag and timestamp, never a name, email, phone or
+    // address. Devices need this to address notifications to the right people
+    // without exposing full profiles. Writes mirror the operational rows below:
+    // acceptable for a trusted partner workspace, not tamper-proof.
+    match /donify_user_directory/{docId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
     // NGO profiles can be created by a registering partner. Only an
     // administrator may change verification or activation; a partner may edit
     // the profile of the NGO they belong to.
     match /donify_ngos/{docId} {
       allow read: if signedIn();
-      allow create: if signedIn();
+      // A partner may register an NGO, but only as `pending`. Verification is
+      // granted by an administrator, so nobody can verify their own NGO and
+      // start receiving donations.
+      allow create: if signedIn()
+        && (
+          isAdmin()
+          || request.resource.data.get('verification_status', 'pending') == 'pending'
+        );
       allow update: if signedIn()
         && (
           isAdmin()
@@ -140,14 +184,35 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Operational rows. These are still client-authoritative: any signed-in
+    // Operational rows. Most are still client-authoritative: any signed-in
     // partner can write them, which is acceptable for a trusted deployment but
     // should move behind Cloud Functions before opening the platform publicly.
     match /donify_ngo_requests/{docId} {
       allow read, write: if signedIn();
     }
+    // Donations carry the NGO's proof of delivery. Everyone in the flow may
+    // still create and move a donation, but the proof fields are frozen once
+    // they hold a value, so a donor cannot overwrite the NGO's photo.
     match /donify_donations/{docId} {
-      allow read, write: if signedIn();
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.get('id', null) == docId
+        && !hasProof(request.resource.data);
+      allow update: if signedIn()
+        && request.resource.data.get('donor_id', null) == resource.data.get('donor_id', null)
+        && (
+          isAdmin()
+          || (
+            // A finished donation cannot move again, and its proof stays.
+            !(resource.data.get('status', '') in ['completed', 'cancelled', 'expired'])
+            && (
+              !hasProof(resource.data)
+              || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['proof_photo', 'proof_note', 'proof_at', 'pickup_photo', 'pickup_at'])
+            )
+          )
+        );
+      // Rows leave the app through a tombstone write, never a document delete.
+      allow delete: if false;
     }
     match /donify_schedules/{docId} {
       allow read, write: if signedIn();
@@ -157,6 +222,13 @@ service cloud.firestore {
     }
     match /donify_matches/{docId} {
       allow read, write: if signedIn();
+    }
+
+    // Matching weights are shared: every device reads them, only an
+    // administrator may change them. One document holds the five weights.
+    match /donify_matching_config/{docId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
     }
     match /donify_cooldowns/{docId} {
       allow read, write: if signedIn();

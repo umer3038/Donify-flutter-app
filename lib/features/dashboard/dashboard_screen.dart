@@ -2,16 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../app/theme_controller.dart';
-import '../../core/app_exception.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/profile_avatar.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
-import '../auth/change_password_dialog.dart';
 import '../notifications/notifications_screen.dart';
 import 'donation_composer_screen.dart';
-import 'edit_profile_screen.dart';
 import 'history_screen.dart';
+import '../profile/profile_screen.dart';
 import 'home_screen.dart';
 import 'impact_screen.dart';
 import 'ngo_requests_screen.dart';
@@ -26,6 +24,79 @@ class DashboardScreen extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+/// Shows whether everything saved on this device has reached the server.
+///
+/// The app saves offline first, so a donor must be able to see that a donation
+/// is safe here and will upload when the connection returns.
+class _SyncStatusChip extends ConsumerWidget {
+  const _SyncStatusChip();
+
+  Future<void> _syncNow(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final report = await ref.read(syncServiceProvider).syncNow();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            !report.online
+                ? 'Offline. Changes are saved on this device.'
+                : report.remaining == 0
+                ? 'All changes are uploaded.'
+                : '${report.remaining} change(s) still waiting to upload.',
+          ),
+        ),
+      );
+    } catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text('Sync failed: $error')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final palette = context.palette;
+    final service = ref.watch(syncServiceProvider);
+    final pending = ref.watch(pendingSyncCountProvider).asData?.value ?? 0;
+
+    final IconData icon;
+    final String label;
+    final Color color;
+    if (!service.isConfigured || !service.isReady) {
+      icon = Icons.cloud_off_outlined;
+      label = pending > 0 ? 'Offline · $pending' : 'Offline';
+      color = palette.textLight;
+    } else if (pending > 0) {
+      icon = Icons.cloud_upload_outlined;
+      label = '$pending to upload';
+      color = palette.amberText;
+    } else {
+      icon = Icons.cloud_done_outlined;
+      label = 'Saved';
+      color = palette.primary;
+    }
+
+    return Tooltip(
+      message: 'Tap to sync now',
+      child: TextButton.icon(
+        onPressed: () => _syncNow(context, ref),
+        icon: Icon(icon, size: 16, color: color),
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      ),
+    );
+  }
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
@@ -62,12 +133,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
   }
 
-  Future<void> _openProfile() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => EditProfileScreen(user: _user)));
-  }
-
   Future<void> _openRequest() async {
     final ngoId = _user.ngoId;
     if (ngoId == null) {
@@ -93,14 +158,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => RequestDonationScreen(user: _user)),
     );
-  }
-
-  Future<void> _logout() async {
-    try {
-      await ref.read(authRepositoryProvider).logout();
-    } on AppException catch (error) {
-      if (mounted) showMessage(context, error.message);
-    }
   }
 
   @override
@@ -210,84 +267,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ],
         ),
         actions: [
+          const _SyncStatusChip(),
           NotificationBell(user: widget.user),
-          PopupMenuButton<String>(
-            tooltip: 'Account',
-            onSelected: (value) async {
-              switch (value) {
-                case 'profile':
-                  await _openProfile();
-                case 'password':
-                  await showChangePasswordDialog(context, user: _user);
-                case 'appearance':
-                  await showAppearanceSheet(context, ref);
-                case 'logout':
-                  await _logout();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                enabled: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      user.name,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                        color: palette.textDark,
-                      ),
-                    ),
-                    Text(
-                      user.email,
-                      style: TextStyle(fontSize: 11, color: palette.textLight),
-                    ),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'profile',
-                child: Row(
-                  children: [
-                    Icon(Icons.person_outline, size: 18),
-                    SizedBox(width: 10),
-                    Text('Edit profile'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'appearance',
-                child: Row(
-                  children: [
-                    Icon(Icons.palette_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Appearance'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'password',
-                child: Row(
-                  children: [
-                    Icon(Icons.lock_outline, size: 18),
-                    SizedBox(width: 10),
-                    Text('Change password'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout_rounded, size: 18),
-                    SizedBox(width: 10),
-                    Text('Log out'),
-                  ],
-                ),
-              ),
-            ],
+          IconButton(
+            tooltip: 'Profile',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => ProfileScreen(user: user)),
+            ),
+            icon: ProfileAvatar(
+              name: user.name,
+              photoUrl: user.photoUrl,
+              radius: 16,
+            ),
           ),
           const SizedBox(width: 6),
         ],

@@ -38,7 +38,10 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
         children: [
           for (final option in UserRole.values)
             ListTile(
-              leading: Icon(iconForRole(option), color: context.palette.primary),
+              leading: Icon(
+                iconForRole(option),
+                color: context.palette.primary,
+              ),
               title: Text(option.label),
               trailing: account.role == option
                   ? Icon(Icons.check, color: context.palette.primary)
@@ -54,7 +57,10 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
     String? ngoId;
     if (role == UserRole.ngoAdmin) {
       if (ngos.isEmpty) {
-        showMessage(context, 'Create or verify an NGO before assigning this role.');
+        showMessage(
+          context,
+          'Create or verify an NGO before assigning this role.',
+        );
         return;
       }
       final picked = await showDialog<String>(
@@ -136,7 +142,9 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       if (mounted) {
         showMessage(
           context,
-          suspend ? '${account.name} suspended.' : '${account.name} reactivated.',
+          suspend
+              ? '${account.name} suspended.'
+              : '${account.name} reactivated.',
         );
       }
     } catch (error) {
@@ -148,10 +156,12 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Issue a temporary password?'),
+        title: const Text('Reset this password?'),
         content: Text(
-          'This signs ${account.name} out of every device and replaces their '
-          'password. Share the temporary password with them securely.',
+          'A password reset email will be sent to ${account.email} so they can '
+          'choose a new password on any device.\n\n'
+          'On this device, a temporary password will also replace '
+          '${account.name}\'s local sign-in and sign them out here.',
         ),
         actions: [
           TextButton(
@@ -160,43 +170,59 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Reset password'),
+            child: const Text('Send reset'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
     try {
-      final temporary = await ref
+      final outcome = await ref
           .read(authRepositoryProvider)
-          .adminResetPassword(
+          .adminResetPasswordDetailed(
             userId: account.id,
             actorId: widget.user.id,
           );
       if (!mounted) return;
+      final emailSent = outcome.resetEmailSent;
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: Text('Temporary password for ${account.name}'),
+          title: Text(
+            emailSent
+                ? 'Password reset started'
+                : 'Temporary password for ${account.name}',
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Share this password securely. The user should change it from '
-                'the account menu after signing in.',
-                style: TextStyle(fontSize: 12),
+              Text(
+                emailSent
+                    ? 'A reset email was sent to ${outcome.email}. They can '
+                          'choose a new password from the link on any device.'
+                    : 'The reset email could not be sent right now (offline '
+                          'or the account is not linked to Firebase).',
+                style: const TextStyle(fontSize: 12),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              Text(
+                emailSent
+                    ? 'Temporary password for this device only:'
+                    : 'Temporary password for this device only. Share it '
+                          'securely.',
+                style: const TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 10),
               Container(
                 width: double.infinity,
-                padding: EdgeInsets.all(12),
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: context.palette.primarySoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: SelectableText(
-                  temporary,
+                  outcome.temporaryPassword,
                   style: const TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 16,
@@ -210,7 +236,9 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
           actions: [
             TextButton.icon(
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: temporary));
+                await Clipboard.setData(
+                  ClipboardData(text: outcome.temporaryPassword),
+                );
                 if (!dialogContext.mounted) return;
                 Navigator.pop(dialogContext);
                 if (mounted) {
@@ -340,7 +368,9 @@ class _UserCard extends StatelessWidget {
                     : context.palette.primarySoft,
                 child: Icon(
                   iconForRole(account.role),
-                  color: suspended ? context.palette.textLight : context.palette.primary,
+                  color: suspended
+                      ? context.palette.textLight
+                      : context.palette.primary,
                   size: 20,
                 ),
               ),
@@ -427,7 +457,9 @@ class _UserCard extends StatelessWidget {
                   ),
                   PopupMenuItem(
                     value: 'status',
-                    child: Text(suspended ? 'Reactivate account' : 'Suspend account'),
+                    child: Text(
+                      suspended ? 'Reactivate account' : 'Suspend account',
+                    ),
                   ),
                   const PopupMenuItem(
                     value: 'password',

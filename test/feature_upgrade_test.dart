@@ -37,6 +37,19 @@ void main() {
     return rows.single;
   }
 
+  /// Writes the two handoff photos the completion guard requires.
+  Future<void> storeProofPhotos(String donationId) async {
+    await database.db.update(
+      'donations',
+      {
+        'pickup_photo': 'data:image/png;base64,AAAA',
+        'proof_photo': 'data:image/png;base64,BBBB',
+      },
+      where: 'id = ?',
+      whereArgs: [donationId],
+    );
+  }
+
   Future<Map<String, Object?>> donorRow(String id) async {
     final rows = await database.db.query(
       'users',
@@ -84,7 +97,9 @@ void main() {
       expect(updated.remaining, 8);
       expect(updated.status, DonationStatus.matched);
       expect(updated.statusLabel, 'Partially fulfilled');
-      expect(updated.handoffExpiresAt, isNull);
+      // The partial reservation carries the same two-hour deadline as a full
+      // one, so it cannot hold NGO stock forever.
+      expect(updated.handoffExpiresAt, isNotNull);
       expect(
         (await requestRow('req-food'))['status'],
         RequestStatus.fulfilled.name,
@@ -103,6 +118,100 @@ void main() {
       expect(updated.status, DonationStatus.awaitingPickup);
       expect(updated.handoffExpiresAt, isNotNull);
       expect((await requestRow('req-water'))['quantity_fulfilled'], 18);
+    },
+  );
+
+  test('a partial match expires and frees the reserved items', () async {
+    final donation = await donations.createDonation(
+      donorId: 'user-sarah',
+      title: 'Twenty warm blankets',
+      category: ItemCategory.clothing,
+      description: 'Clean blankets for the shelter.',
+      quantity: 20,
+      unit: 'blankets',
+      pickupAddress: '12 Green Street, Downtown',
+      lat: 5.6037,
+      lng: -0.1870,
+      actorId: 'user-sarah',
+    );
+
+    // req-blankets needs fewer blankets than this donation holds.
+    await donations.acceptMatch(
+      donationId: donation.id,
+      matchId: await storedMatchId(donation.id, 'req-blankets'),
+      actorId: 'user-sarah',
+    );
+
+    var updated = await donations.findDonation(donation.id);
+    expect(updated!.status, DonationStatus.matched);
+    expect(updated.quantityFulfilled, lessThan(20));
+    final deadline = updated.handoffExpiresAt;
+    expect(deadline, isNotNull);
+
+    await donations.expireStaleHandoffs(
+      now: deadline!.add(const Duration(minutes: 1)),
+    );
+
+    updated = await donations.findDonation(donation.id);
+    expect(updated!.status, DonationStatus.queued);
+    expect(updated.quantityFulfilled, 0);
+    expect(updated.assignedNgoId, isNull);
+    final request = await requestRow('req-blankets');
+    expect((request['quantity_fulfilled'] as num).toInt(), 0);
+    expect(request['status'], RequestStatus.open.name);
+  });
+
+  test(
+    'a split donation stays visible to each NGO that holds part of it',
+    () async {
+      final donation = await donations.createDonation(
+        donorId: 'user-sarah',
+        title: 'Twenty warm blankets',
+        category: ItemCategory.clothing,
+        description: 'Clean blankets for the shelter.',
+        quantity: 20,
+        unit: 'blankets',
+        pickupAddress: '12 Green Street, Downtown',
+        lat: 5.6037,
+        lng: -0.1870,
+        actorId: 'user-sarah',
+      );
+      await donations.acceptMatch(
+        donationId: donation.id,
+        matchId: await storedMatchId(donation.id, 'req-blankets'),
+        actorId: 'user-sarah',
+      );
+
+      final warmUsers = await database.db.query(
+        'users',
+        where: 'ngo_id = ? AND status = ?',
+        whereArgs: ['ngo-warm', AccountStatus.active.name],
+      );
+      expect(warmUsers, isNotEmpty);
+      final warmUserId = warmUsers.first['id']! as String;
+
+      // A second partner takes the rest, so `assigned_ngo_id` moves away from
+      // the first partner.
+      await database.db.update(
+        'donations',
+        {'assigned_ngo_id': 'ngo-bright'},
+        where: 'id = ?',
+        whereArgs: [donation.id],
+      );
+
+      final firstPartner = await donations.listNgoDonations('ngo-warm');
+      expect(
+        firstPartner.map((view) => view.donation.id),
+        contains(donation.id),
+      );
+
+      await donations.cancelDonation(
+        donationId: donation.id,
+        reason: 'The shelter closed its winter drive.',
+      );
+
+      final notes = await notifications.listForUser(warmUserId);
+      expect(notes.any((note) => note.title == 'Donation cancelled'), isTrue);
     },
   );
 
@@ -130,6 +239,7 @@ void main() {
         matchId: await storedMatchId(donation.id, 'req-jackets'),
         actorId: 'user-sarah',
       );
+      await storeProofPhotos(donation.id);
       await donations.completeDonation(
         donationId: donation.id,
         actorId: 'user-grace',
@@ -183,6 +293,7 @@ void main() {
       matchId: await storedMatchId(donation.id, 'req-jackets'),
       actorId: 'user-sarah',
     );
+    await storeProofPhotos(donation.id);
     await donations.completeDonation(
       donationId: donation.id,
       actorId: 'user-grace',

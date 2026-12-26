@@ -8,6 +8,8 @@ import '../../core/widgets/app_widgets.dart';
 import '../../domain/models/app_notification.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
+import '../../domain/models/auto_rule.dart';
+import '../dashboard/donation_composer_screen.dart';
 import '../dashboard/donation_detail_screen.dart';
 
 /// Bell button with an unread badge, shared by the donor and admin shells.
@@ -124,6 +126,27 @@ class NotificationsScreen extends ConsumerWidget {
                       builder: (_) => DonationDetailScreen(
                         donationId: notification.entityId!,
                         user: user,
+                      ),
+                    ),
+                  );
+                } else if (notification.entityType == 'auto_rule') {
+                  // A rule note opens the composer for the rule's category, so
+                  // "Donate now?" is one tap away.
+                  AutoRule? rule;
+                  for (final item in await ref
+                      .read(scheduleRepositoryProvider)
+                      .listAutoRules()) {
+                    if (item.id == notification.entityId) {
+                      rule = item;
+                      break;
+                    }
+                  }
+                  if (!context.mounted) return;
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => DonationComposerScreen(
+                        user: user,
+                        initialCategory: rule?.category,
                       ),
                     ),
                   );

@@ -6,12 +6,37 @@ import '../../../core/enums.dart';
 import '../../../core/formatting.dart';
 import '../../../core/ui_helpers.dart';
 import '../../../core/widgets/app_widgets.dart';
+import '../../../domain/automation/automation_engine.dart';
 import '../../../domain/models/auto_rule.dart';
 import '../../../domain/models/schedule.dart';
 import '../../../domain/models/user.dart';
 import '../../../domain/scheduling/schedule_calculator.dart';
 import '../../../styles/app_styles.dart';
 import 'schedule_editor.dart';
+
+/// Short label for what a rule does when a request fits.
+String _ruleModeLabel(AutoRule rule) {
+  if (rule.notifyOnly) return 'Notify only';
+  return rule.autoQueue ? 'Auto-queue' : 'Draft only';
+}
+
+String _ruleModeName(RuleAction mode) => switch (mode) {
+  RuleAction.notify => 'Notify me first',
+  RuleAction.draft => 'Make a draft',
+  RuleAction.queue => 'Queue automatically',
+  RuleAction.none => 'Do nothing',
+};
+
+String _ruleModeHelp(RuleAction mode) => switch (mode) {
+  RuleAction.notify =>
+    'Sends one note: "3 food requests fit your rule. Donate now?" '
+        'No donation is made for you.',
+  RuleAction.draft =>
+    'Creates a draft donation. It waits until you review and send it.',
+  RuleAction.queue =>
+    'Creates a queued donation at once. NGOs can accept it immediately.',
+  RuleAction.none => '',
+};
 
 class SchedulesScreen extends ConsumerWidget {
   const SchedulesScreen({super.key, required this.user});
@@ -31,11 +56,17 @@ class SchedulesScreen extends ConsumerWidget {
     try {
       final report = await ref.read(automationEngineProvider).runDue();
       if (!context.mounted) return;
+      final parts = <String>[
+        if (report.donationsCreated > 0)
+          '${report.donationsCreated} donation(s) created',
+        if (report.notificationsSent > 0)
+          '${report.notificationsSent} note(s) sent',
+      ];
       showMessage(
         context,
-        report.donationsCreated == 0
+        parts.isEmpty
             ? 'Automation checked ${report.schedulesProcessed} schedules · nothing was due.'
-            : 'Automation created ${report.donationsCreated} donation(s).',
+            : 'Automation: ${parts.join(', ')}.',
       );
     } catch (error) {
       if (context.mounted) showError(context, error);
@@ -212,7 +243,8 @@ class SchedulesScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          'When a matching urgent request appears, Donify queues a donation for you.',
+          'When a matching request appears, you choose what happens: a note, '
+          'a draft, or an automatic donation.',
           style: TextStyle(color: context.palette.textLight, fontSize: 11),
         ),
         const SizedBox(height: 10),
@@ -533,6 +565,7 @@ class _AutoRuleCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
+                      '${_ruleModeLabel(rule)} · '
                       '${rule.monthCount} of ${rule.monthlyLimit} used this month',
                       style: TextStyle(
                         fontSize: 10,
@@ -580,7 +613,9 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
   late ItemCategory _category;
   late Urgency _urgency;
   late double _distance;
-  late bool _autoQueue;
+  late RuleAction _mode;
+  RulePreview? _preview;
+  bool _previewLoading = false;
   bool _saving = false;
 
   @override
@@ -593,7 +628,12 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
     _category = rule?.category ?? ItemCategory.food;
     _urgency = rule?.minUrgency ?? Urgency.high;
     _distance = rule?.maxDistanceKm ?? 15;
-    _autoQueue = rule?.autoQueue ?? true;
+    _mode = rule == null
+        ? RuleAction.notify
+        : (rule.notifyOnly
+              ? RuleAction.notify
+              : (rule.autoQueue ? RuleAction.queue : RuleAction.draft));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshPreview());
   }
 
   @override
@@ -602,6 +642,74 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
     _quantityCtrl.dispose();
     _limitCtrl.dispose();
     super.dispose();
+  }
+
+  /// Builds a rule from the current form, so the preview uses the same values
+  /// that a save would write. Nothing is stored.
+  AutoRule _draftRule() {
+    final quantity = int.tryParse(_quantityCtrl.text.trim()) ?? 0;
+    final limit = int.tryParse(_limitCtrl.text.trim()) ?? 0;
+    final name = _nameCtrl.text.trim();
+    return AutoRule(
+      id: widget.rule?.id ?? 'preview-rule',
+      donorId: widget.user.id,
+      name: name.isEmpty ? 'This rule' : name,
+      enabled: true,
+      category: _category,
+      minQuantity: quantity <= 0 ? 1 : quantity,
+      minUrgency: _urgency,
+      maxDistanceKm: _distance,
+      monthlyLimit: limit <= 0 ? 1 : limit,
+      monthKey: widget.rule?.monthKey ?? '',
+      monthCount: widget.rule?.monthCount ?? 0,
+      autoQueue: _mode == RuleAction.queue,
+      notifyOnly: _mode == RuleAction.notify,
+    );
+  }
+
+  Future<void> _refreshPreview() async {
+    if (!mounted) return;
+    setState(() => _previewLoading = true);
+    try {
+      final preview = await ref
+          .read(automationEngineProvider)
+          .previewRule(_draftRule());
+      if (!mounted) return;
+      setState(() {
+        _preview = preview;
+        _previewLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _previewLoading = false);
+    }
+  }
+
+  void _setMode(RuleAction mode) {
+    if (_mode == mode) return;
+    setState(() => _mode = mode);
+    _refreshPreview();
+  }
+
+  String _previewText() {
+    final preview = _preview;
+    if (preview == null) return 'Checking what this rule would do now…';
+    final fits = preview.fittingRequests == 0
+        ? ''
+        : ' ${preview.fittingRequests} '
+              '${preview.fittingRequests == 1 ? 'request' : 'requests'} fit.';
+    if (preview.action == RuleAction.none) {
+      return '${preview.blockedReason ?? 'Nothing would happen now.'}$fits';
+    }
+    final target =
+        '${preview.ngoName} · ${preview.requestTitle} '
+        '(${preview.scorePercent}% match)';
+    return switch (preview.action) {
+      RuleAction.notify => 'This rule would send you one note now about $target.$fits',
+      RuleAction.queue => 'This rule would create 1 donation now for $target.$fits',
+      RuleAction.draft => 'This rule would create 1 draft now for $target.$fits',
+      RuleAction.none => '',
+    };
   }
 
   Future<void> _save() async {
@@ -630,7 +738,8 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
           minUrgency: _urgency,
           maxDistanceKm: _distance,
           monthlyLimit: limit,
-          autoQueue: _autoQueue,
+          autoQueue: _mode == RuleAction.queue,
+          notifyOnly: _mode == RuleAction.notify,
         );
       } else {
         await repository.updateAutoRule(
@@ -641,7 +750,8 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
             minUrgency: _urgency,
             maxDistanceKm: _distance,
             monthlyLimit: limit,
-            autoQueue: _autoQueue,
+            autoQueue: _mode == RuleAction.queue,
+            notifyOnly: _mode == RuleAction.notify,
           ),
           actorId: widget.user.id,
         );
@@ -690,7 +800,7 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Donify queues a donation when an open request fits the rule.',
+              'When an open request fits the rule, you choose what happens next.',
               style: TextStyle(color: context.palette.textLight, fontSize: 11),
             ),
             const SizedBox(height: 18),
@@ -710,7 +820,10 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
             const SizedBox(height: 8),
             CategoryChips(
               selected: _category,
-              onSelected: (value) => setState(() => _category = value),
+              onSelected: (value) {
+                setState(() => _category = value);
+                _refreshPreview();
+              },
             ),
             const SizedBox(height: 14),
             DropdownButtonFormField<Urgency>(
@@ -726,7 +839,9 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
                   ),
               ],
               onChanged: (value) {
-                if (value != null) setState(() => _urgency = value);
+                if (value == null) return;
+                setState(() => _urgency = value);
+                _refreshPreview();
               },
             ),
             const SizedBox(height: 14),
@@ -765,18 +880,67 @@ class _AutoRuleSheetState extends ConsumerState<_AutoRuleSheet> {
               divisions: 33,
               label: '${_distance.round()} km',
               onChanged: (value) => setState(() => _distance = value),
+              onChangeEnd: (_) => _refreshPreview(),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _autoQueue,
-              onChanged: (value) => setState(() => _autoQueue = value),
-              title: const Text(
-                'Queue automatically',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            const Text(
+              'What should the rule do?',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final mode in const [
+                  RuleAction.notify,
+                  RuleAction.draft,
+                  RuleAction.queue,
+                ])
+                  ChoiceChip(
+                    label: Text(_ruleModeName(mode)),
+                    selected: _mode == mode,
+                    onSelected: (_) => _setMode(mode),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _ruleModeHelp(_mode),
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.35,
+                color: context.palette.textLight,
               ),
-              subtitle: const Text(
-                'Otherwise the donation is left as a draft for review.',
-                style: TextStyle(fontSize: 10),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
+              decoration: BoxDecoration(
+                color: context.palette.surfaceAlt,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.visibility_outlined,
+                    size: 18,
+                    color: context.palette.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _previewLoading ? 'Checking matches…' : _previewText(),
+                      style: const TextStyle(fontSize: 12, height: 1.4),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Check again',
+                    onPressed: _previewLoading ? null : _refreshPreview,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 14),

@@ -10,6 +10,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'support/seeded_database.dart';
 
+/// Small stand-in for a `data:` URI photo.
+const samplePhoto = 'data:image/png;base64,AAAA';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
@@ -107,6 +110,7 @@ void main() {
         donations.markInTransit(
           donationId: 'don-food-active',
           actorId: 'user-sarah',
+          photo: samplePhoto,
         ),
         throwsA(isA<AppException>()),
       );
@@ -124,9 +128,11 @@ void main() {
       await donations.markInTransit(
         donationId: 'don-food-active',
         actorId: 'user-sarah',
+        photo: samplePhoto,
       );
       var donation = await donations.findDonation('don-food-active');
       expect(donation!.status, DonationStatus.inTransit);
+      expect(donation.hasPickupPhoto, isTrue);
       expect(
         (await notifications.listForUser('user-grace'))
             .any((item) => item.title == 'Donation on the way'),
@@ -137,10 +143,12 @@ void main() {
         donationId: 'don-food-active',
         actorId: 'user-grace',
         byNgo: true,
+        proofPhoto: samplePhoto,
       );
       donation = await donations.findDonation('don-food-active');
       expect(donation!.status, DonationStatus.received);
       expect(donation.handoffExpiresAt, isNull);
+      expect(donation.hasReceivedPhoto, isTrue);
 
       await donations.completeDonation(
         donationId: 'don-food-active',
@@ -160,6 +168,50 @@ void main() {
       );
     },
   );
+
+  test('a handoff needs photos from the donor and the NGO', () async {
+    await expectLater(
+      donations.markInTransit(
+        donationId: 'don-food-active',
+        actorId: 'user-sarah',
+      ),
+      throwsA(isA<AppException>()),
+    );
+
+    await donations.markInTransit(
+      donationId: 'don-food-active',
+      actorId: 'user-sarah',
+      photo: samplePhoto,
+    );
+    await expectLater(
+      donations.confirmReceipt(
+        donationId: 'don-food-active',
+        actorId: 'user-grace',
+        byNgo: true,
+      ),
+      throwsA(isA<AppException>()),
+    );
+
+    await donations.confirmReceipt(
+      donationId: 'don-food-active',
+      actorId: 'user-grace',
+      byNgo: true,
+      proofPhoto: samplePhoto,
+    );
+    await database.db.update(
+      'donations',
+      {'pickup_photo': null},
+      where: 'id = ?',
+      whereArgs: ['don-food-active'],
+    );
+    await expectLater(
+      donations.completeDonation(
+        donationId: 'don-food-active',
+        actorId: 'user-grace',
+      ),
+      throwsA(isA<AppException>()),
+    );
+  });
 
   test('cancelling an active handoff releases the NGO commitment', () async {
     await donations.cancelDonation(

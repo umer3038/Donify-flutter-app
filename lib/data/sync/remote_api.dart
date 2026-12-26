@@ -13,20 +13,33 @@ abstract class RemoteApi {
   /// until Firebase Auth has a session. Defaults to [isConfigured].
   bool get isReady => isConfigured;
 
+  /// The Firebase uid of the signed-in account, when available.
+  String? get currentUserId => null;
+
   /// Emits `true` when the backend becomes ready (for example after sign-in)
   /// and `false` when the session is lost.
   Stream<bool> get readyChanges => const Stream<bool>.empty();
 
   Future<void> push(SyncOperation operation);
 
+  /// Downloads rows for [entityType].
+  ///
+  /// User profiles are private: when [allUsers] is false (a non-administrator)
+  /// an implementation must only return the signed-in account's own profile
+  /// document, identified locally by [ownUserId] (which may differ from the
+  /// Firebase uid for accounts that were linked after being created offline).
   Future<List<Map<String, Object?>>> pull({
     required String entityType,
     DateTime? since,
+    bool allUsers = true,
+    String? ownUserId,
   });
 
   /// Real-time document changes. The default is an empty stream so the app
   /// works identically with or without Firebase configured.
-  Stream<RemoteChange> watchChanges();
+  ///
+  /// [allUsers] and [ownUserId] have the same meaning as in [pull].
+  Stream<RemoteChange> watchChanges({bool allUsers = true, String? ownUserId});
 
   /// Reads a single document, used to bootstrap a profile on a new device.
   Future<Map<String, Object?>?> fetch({
@@ -134,6 +147,9 @@ class NoopRemoteApi implements RemoteApi {
   bool get isReady => false;
 
   @override
+  String? get currentUserId => null;
+
+  @override
   Stream<bool> get readyChanges => const Stream<bool>.empty();
 
   @override
@@ -143,10 +159,15 @@ class NoopRemoteApi implements RemoteApi {
   Future<List<Map<String, Object?>>> pull({
     required String entityType,
     DateTime? since,
+    bool allUsers = true,
+    String? ownUserId,
   }) async => const [];
 
   @override
-  Stream<RemoteChange> watchChanges() => const Stream.empty();
+  Stream<RemoteChange> watchChanges({
+    bool allUsers = true,
+    String? ownUserId,
+  }) => const Stream.empty();
 
   @override
   Future<Map<String, Object?>?> fetch({

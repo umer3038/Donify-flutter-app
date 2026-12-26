@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/formatting.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/pickup_location_field.dart';
+import '../../core/widgets/profile_avatar.dart';
 import '../../domain/models/ngo.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
@@ -26,11 +27,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
-  final _photoCtrl = TextEditingController();
   final _registrationCtrl = TextEditingController();
+  String? _photoUrl;
   double? _lat;
   double? _lng;
   bool _saving = false;
+  bool _pickingPhoto = false;
   Ngo? _ngo;
 
   bool get _isNgo => widget.user.isNgo;
@@ -41,7 +43,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _nameCtrl.text = widget.user.name;
     _phoneCtrl.text = widget.user.phone ?? '';
     _addressCtrl.text = widget.user.address ?? '';
-    _photoCtrl.text = widget.user.photoUrl ?? '';
+    _photoUrl = widget.user.photoUrl;
     _lat = widget.user.lat;
     _lng = widget.user.lng;
     final ngoId = widget.user.ngoId;
@@ -56,7 +58,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
           _addressCtrl.text = ngo.address.isNotEmpty
               ? ngo.address
               : _addressCtrl.text;
-          _photoCtrl.text = ngo.photoUrl ?? _photoCtrl.text;
+          _photoUrl = ngo.photoUrl ?? _photoUrl;
           _registrationCtrl.text = ngo.registrationNumber ?? '';
           _lat = ngo.lat ?? _lat;
           _lng = ngo.lng ?? _lng;
@@ -70,9 +72,20 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _addressCtrl.dispose();
-    _photoCtrl.dispose();
     _registrationCtrl.dispose();
     super.dispose();
+  }
+
+  /// Opens the device gallery and stores the chosen picture.
+  Future<void> _choosePhoto() async {
+    if (_pickingPhoto) return;
+    setState(() => _pickingPhoto = true);
+    final photo = await pickPhotoWithPrompt(context);
+    if (!mounted) return;
+    setState(() {
+      if (photo != null) _photoUrl = photo;
+      _pickingPhoto = false;
+    });
   }
 
   Future<void> _save() async {
@@ -87,7 +100,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     }
     setState(() => _saving = true);
     try {
-      final photo = _photoCtrl.text.trim();
+      final photo = _photoUrl?.trim() ?? '';
+      final photoValue = photo.isEmpty ? null : photo;
       if (_isNgo && widget.user.ngoId != null) {
         await ref
             .read(ngoRepositoryProvider)
@@ -97,7 +111,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
               address: _addressCtrl.text,
               phone: _phoneCtrl.text,
               registrationNumber: _registrationCtrl.text,
-              photoUrl: photo.isEmpty ? null : photo,
+              photoUrl: photoValue,
               lat: _lat,
               lng: _lng,
               actorId: widget.user.id,
@@ -109,7 +123,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
               name: _nameCtrl.text,
               phone: _phoneCtrl.text,
               address: _addressCtrl.text,
-              photoUrl: photo.isEmpty ? null : photo,
+              photoUrl: photoValue,
               lat: _lat,
               lng: _lng,
             );
@@ -121,7 +135,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
               name: _nameCtrl.text,
               phone: _phoneCtrl.text,
               address: _addressCtrl.text,
-              photoUrl: photo.isEmpty ? null : photo,
+              photoUrl: photoValue,
               lat: _lat,
               lng: _lng,
             );
@@ -139,7 +153,6 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final photo = _photoCtrl.text.trim();
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -153,7 +166,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
           Center(
             child: Column(
               children: [
-                _ProfileAvatar(name: _nameCtrl.text, photoUrl: photo),
+                ProfileAvatar(
+                  name: _nameCtrl.text,
+                  photoUrl: _photoUrl,
+                ),
                 const SizedBox(height: 10),
                 Text(
                   _isNgo ? 'Organisation logo' : 'Profile photo',
@@ -163,18 +179,42 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 6),
-                SizedBox(
-                  width: 320,
-                  child: TextField(
-                    controller: _photoCtrl,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Photo URL (optional)',
-                      hintText: 'https://…',
-                      isDense: true,
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _pickingPhoto ? null : _choosePhoto,
+                      icon: _pickingPhoto
+                          ? const SizedBox(
+                              height: 16,
+                              width: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.photo_library_outlined, size: 18),
+                      label: Text(
+                        _photoUrl == null || _photoUrl!.isEmpty
+                            ? 'Choose from device'
+                            : 'Change photo',
+                      ),
                     ),
-                  ),
+                    if (_photoUrl != null && _photoUrl!.isNotEmpty)
+                      TextButton.icon(
+                        onPressed: _pickingPhoto
+                            ? null
+                            : () => setState(() => _photoUrl = null),
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: const Text('Remove'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Pick a picture from your device. It is resized to 512 px '
+                  'before it is saved.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 10, color: palette.textLight),
                 ),
               ],
             ),
@@ -297,46 +337,6 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
             style: TextStyle(fontSize: 10, color: palette.textLight),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ProfileAvatar extends StatelessWidget {
-  const _ProfileAvatar({required this.name, required this.photoUrl});
-
-  final String name;
-  final String photoUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
-    Widget fallback = CircleAvatar(
-      radius: 38,
-      backgroundColor: context.palette.primarySoft,
-      child: Text(
-        initial,
-        style: TextStyle(
-          fontSize: 28,
-          fontWeight: FontWeight.w800,
-          color: context.palette.primary,
-        ),
-      ),
-    );
-    final isNetwork =
-        photoUrl.startsWith('http://') || photoUrl.startsWith('https://');
-    if (!isNetwork) return fallback;
-    return CircleAvatar(
-      radius: 38,
-      backgroundColor: context.palette.primarySoft,
-      child: ClipOval(
-        child: Image.network(
-          photoUrl,
-          width: 76,
-          height: 76,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => fallback,
-        ),
       ),
     );
   }

@@ -15,6 +15,7 @@ class AdminMetrics {
     required this.totalRequestedItems,
     required this.totalFulfilledItems,
     required this.averageMatchScore,
+    required this.matchCount,
     required this.byCategory,
     required this.pendingSyncChanges,
   });
@@ -34,6 +35,9 @@ class AdminMetrics {
   final int totalRequestedItems;
   final int totalFulfilledItems;
   final double averageMatchScore;
+
+  /// How many stored matches the average is built from.
+  final int matchCount;
   final Map<String, int> byCategory;
   final int pendingSyncChanges;
 
@@ -59,6 +63,7 @@ class AdminMetrics {
     totalRequestedItems: 0,
     totalFulfilledItems: 0,
     averageMatchScore: 0,
+    matchCount: 0,
     byCategory: <String, int>{},
     pendingSyncChanges: 0,
   );

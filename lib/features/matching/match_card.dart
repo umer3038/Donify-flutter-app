@@ -20,6 +20,8 @@ class MatchCard extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? action;
 
+  static String _pct(double value) => '${(value * 100).round()}%';
+
   Color _scoreColor(BuildContext context) {
     final p = context.palette;
     if (match.score >= 0.8) return p.primary;
@@ -141,13 +143,21 @@ class MatchCard extends StatelessWidget {
                     color: colorForUrgency(context, request.urgency),
                     background: backgroundForUrgency(context, request.urgency),
                   ),
-                  StatusPill(
-                    label:
-                        '${request.remaining} of '
-                        '${request.quantityRequested} ${request.unit} still needed',
-                    color: palette.primary,
-                    background: palette.primarySoft,
-                  ),
+                  if (match.allocatedQuantity > 0)
+                    StatusPill(
+                      label:
+                          '${match.allocatedQuantity} ${request.unit} reserved',
+                      color: palette.primary,
+                      background: palette.primarySoft,
+                    )
+                  else
+                    StatusPill(
+                      label:
+                          '${request.remaining} of '
+                          '${request.quantityRequested} ${request.unit} still needed',
+                      color: palette.primary,
+                      background: palette.primarySoft,
+                    ),
                   for (final reason in match.reasons.take(3))
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -170,6 +180,17 @@ class MatchCard extends StatelessWidget {
                     ),
                 ],
               ),
+              if (!match.factors.isEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Score: distance ${_pct(match.factors.distance)} · '
+                  'category ${_pct(match.factors.category)} · '
+                  'quantity ${_pct(match.factors.quantity)} · '
+                  'urgency ${_pct(match.factors.urgency)} · '
+                  'reliability ${_pct(match.factors.reliability)}',
+                  style: TextStyle(fontSize: 9, color: palette.textLight),
+                ),
+              ],
               if (action != null) ...[
                 const SizedBox(height: 10),
                 Align(alignment: Alignment.centerRight, child: action!),

@@ -15,6 +15,7 @@ class AutoRule {
     required this.monthKey,
     required this.monthCount,
     required this.autoQueue,
+    this.notifyOnly = false,
     this.createdAt,
     this.updatedAt,
   });
@@ -31,6 +32,9 @@ class AutoRule {
   final String monthKey;
   final int monthCount;
   final bool autoQueue;
+
+  /// When true the rule sends a note and creates nothing. The donor decides.
+  final bool notifyOnly;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -49,6 +53,7 @@ class AutoRule {
     monthKey: (map['month_key'] as String?) ?? '',
     monthCount: map['month_count'] as int? ?? 0,
     autoQueue: (map['auto_queue'] as int? ?? 1) == 1,
+    notifyOnly: (map['notify_only'] as int? ?? 0) == 1,
     createdAt: parseDate(map['created_at']),
     updatedAt: parseDate(map['updated_at']),
   );
@@ -66,6 +71,7 @@ class AutoRule {
     'month_key': monthKey,
     'month_count': monthCount,
     'auto_queue': autoQueue ? 1 : 0,
+    'notify_only': notifyOnly ? 1 : 0,
     'created_at': serializeDate(createdAt),
     'updated_at': serializeDate(updatedAt),
   };
@@ -81,6 +87,7 @@ class AutoRule {
     String? monthKey,
     int? monthCount,
     bool? autoQueue,
+    bool? notifyOnly,
   }) => AutoRule(
     id: id,
     donorId: donorId,
@@ -94,6 +101,7 @@ class AutoRule {
     monthKey: monthKey ?? this.monthKey,
     monthCount: monthCount ?? this.monthCount,
     autoQueue: autoQueue ?? this.autoQueue,
+    notifyOnly: notifyOnly ?? this.notifyOnly,
     createdAt: createdAt,
     updatedAt: DateTime.now(),
   );

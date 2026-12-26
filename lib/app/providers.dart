@@ -6,6 +6,7 @@ import '../data/db/app_database.dart';
 import '../data/repositories/admin_repository.dart';
 import '../data/repositories/auth_repository.dart';
 import '../data/repositories/donation_repository.dart';
+import '../data/repositories/matching_repository.dart';
 import '../data/repositories/ngo_repository.dart';
 import '../data/repositories/notification_repository.dart';
 import '../data/repositories/schedule_repository.dart';
@@ -13,6 +14,7 @@ import '../data/sync/firebase_auth_service.dart';
 import '../data/sync/remote_api.dart';
 import '../data/sync/sync_service.dart';
 import '../domain/automation/automation_engine.dart';
+import '../domain/matching/match_weights.dart';
 import '../domain/matching/matching_service.dart';
 import '../domain/models/app_notification.dart';
 import '../domain/models/auto_rule.dart';
@@ -24,6 +26,7 @@ import '../domain/models/ngo.dart';
 import '../domain/models/ngo_request.dart';
 import '../domain/models/schedule.dart';
 import '../domain/models/user.dart';
+import '../domain/parsing/donation_parse_service.dart';
 
 /// Overridden in `main()` with the opened database. Tests override it with an
 /// in-memory database.
@@ -51,6 +54,12 @@ final locationServiceProvider = Provider<LocationService>(
   (ref) => const LocationService(),
 );
 
+/// Reads free text into donation fields. Uses the AI proxy only when the build
+/// sets `DONIFY_AI_URL`; otherwise the local word list does the work.
+final donationParseServiceProvider = Provider<DonationParseService>(
+  (ref) => DonationParseService(),
+);
+
 final ngoRepositoryProvider = Provider<NgoRepository>(
   (ref) => NgoRepository(ref.watch(databaseProvider)),
 );
@@ -68,6 +77,16 @@ final scheduleRepositoryProvider = Provider<ScheduleRepository>(
 
 final adminRepositoryProvider = Provider<AdminRepository>(
   (ref) => AdminRepository(ref.watch(databaseProvider)),
+);
+
+final matchingRepositoryProvider = Provider<MatchingRepository>(
+  (ref) => MatchingRepository(ref.watch(databaseProvider)),
+);
+
+/// Weights the whole app scores with. Admin edits reach every screen through
+/// this stream, and the sync layer carries them to other phones.
+final matchWeightsProvider = StreamProvider<MatchWeights>(
+  (ref) => ref.watch(matchingRepositoryProvider).watchWeights(),
 );
 
 final notificationRepositoryProvider = Provider<NotificationRepository>(

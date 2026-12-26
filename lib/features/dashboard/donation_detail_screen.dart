@@ -10,10 +10,12 @@ import '../../core/formatting.dart';
 import '../../core/ui_helpers.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/cancel_reason_dialog.dart';
+import '../../core/widgets/profile_avatar.dart';
 import '../../domain/models/donation.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
 import '../matching/match_card.dart';
+import 'proof_of_delivery_sheet.dart';
 
 class DonationDetailScreen extends ConsumerStatefulWidget {
   const DonationDetailScreen({
@@ -80,12 +82,28 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
     }
   }
 
-  Future<void> _startTransit() => _run(
-    () => ref
-        .read(donationRepositoryProvider)
-        .markInTransit(donationId: widget.donationId, actorId: widget.user.id),
-    success: 'Drop-off started. The NGO has been notified.',
-  );
+  Future<void> _startTransit() async {
+    final proof = await showProofOfDeliverySheet(
+      context,
+      title: 'Pickup photo',
+      ctaLabel: 'Start drop-off',
+      message:
+          'Take a photo of the items you hand over. The NGO checks it against '
+          'what arrives.',
+      requirePhoto: true,
+    );
+    if (proof == null || !mounted) return;
+    await _run(
+      () => ref
+          .read(donationRepositoryProvider)
+          .markInTransit(
+            donationId: widget.donationId,
+            actorId: widget.user.id,
+            photo: proof.photo,
+          ),
+      success: 'Drop-off started. The NGO has been notified.',
+    );
+  }
 
   Future<void> _confirmHandover() async {
     final confirmed = await _confirm(
@@ -108,13 +126,15 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
   }
 
   Future<void> _confirmReceipt() async {
-    final confirmed = await _confirm(
-      title: 'Confirm receipt?',
+    final proof = await showProofOfDeliverySheet(
+      context,
+      ctaLabel: 'Items received',
       message:
-          'This records that your organisation physically received the items.',
-      confirmLabel: 'Items received',
+          'Take a photo of the items you received. The donor sees it, and the '
+          'donation can only complete once both photos are in.',
+      requirePhoto: true,
     );
-    if (!confirmed) return;
+    if (proof == null || !mounted) return;
     await _run(
       () => ref
           .read(donationRepositoryProvider)
@@ -122,8 +142,35 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
             donationId: widget.donationId,
             actorId: widget.user.id,
             byNgo: true,
+            proofPhoto: proof.photo,
+            proofNote: proof.note,
           ),
-      success: 'Receipt confirmed.',
+      success: proof.hasContent
+          ? 'Receipt confirmed with proof. The donor can see it.'
+          : 'Receipt confirmed.',
+    );
+  }
+
+  /// Adds proof later, for a donation that is already marked as received.
+  Future<void> _addProof() async {
+    final proof = await showProofOfDeliverySheet(
+      context,
+      title: 'Add proof of delivery',
+      ctaLabel: 'Save proof',
+      message: 'The donor sees this proof on the donation.',
+      requireContent: true,
+    );
+    if (proof == null || !mounted) return;
+    await _run(
+      () => ref
+          .read(donationRepositoryProvider)
+          .addProofOfDelivery(
+            donationId: widget.donationId,
+            actorId: widget.user.id,
+            photo: proof.photo,
+            note: proof.note,
+          ),
+      success: 'Proof saved. The donor can see it.',
     );
   }
 
@@ -259,9 +306,12 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
               .where((match) => match.status == MatchStatus.suggested)
               .toList();
           final isDonor = widget.user.id == donation.donorId;
+          // A split donation belongs to every NGO that holds part of it, not
+          // only to the last one that was assigned.
           final isAssignedNgo =
               widget.user.ngoId != null &&
-              widget.user.ngoId == donation.assignedNgoId;
+              (widget.user.ngoId == donation.assignedNgoId ||
+                  accepted.any((match) => match.ngo.id == widget.user.ngoId));
           final isAdmin = widget.user.isAdmin;
           final activeHandoff =
               (donation.status == DonationStatus.awaitingPickup ||
@@ -411,6 +461,126 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                   ),
                 ),
               ),
+              if (donation.hasPickupPhoto) ...[
+                AppCard(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.local_shipping_outlined,
+                              color: context.palette.primary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Pickup photo',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            if (donation.pickupAt != null)
+                              Text(
+                                formatDateTime(donation.pickupAt),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: context.palette.textLight,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: PhotoImage(
+                            photo: donation.pickupPhoto!,
+                            width: double.infinity,
+                            height: 200,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Added by the donor when the items left for the NGO.',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: context.palette.textLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (donation.hasProof) ...[
+                AppCard(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.photo_camera_outlined,
+                              color: context.palette.primary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Proof of delivery',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            if (donation.proofAt != null)
+                              Text(
+                                formatDateTime(donation.proofAt),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: context.palette.textLight,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (donation.proofPhoto != null &&
+                            donation.proofPhoto!.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: PhotoImage(
+                              photo: donation.proofPhoto!,
+                              width: double.infinity,
+                              height: 200,
+                            ),
+                          ),
+                        ],
+                        if (donation.proofNote != null &&
+                            donation.proofNote!.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            donation.proofNote!,
+                            style: const TextStyle(fontSize: 12, height: 1.4),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                          isDonor
+                              ? 'Added by the NGO when the items arrived.'
+                              : 'This proof is visible to the donor.',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: context.palette.textLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               const SizedBox(height: 20),
               ..._actionButtons(
                 donation,
@@ -419,10 +589,22 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                 isAdmin: isAdmin,
               ),
               if (accepted.isNotEmpty) ...[
-                const SectionHeading(title: 'Accepted match'),
+                SectionHeading(
+                  title: accepted.length > 1
+                      ? 'Accepted matches (${accepted.length} NGOs)'
+                      : 'Accepted match',
+                  subtitle: accepted.length > 1
+                      ? 'This donation is split. Each NGO reserved the amount '
+                            'shown on its card.'
+                      : null,
+                ),
                 const SizedBox(height: 8),
-                MatchCard(match: accepted.first),
-                const SizedBox(height: 16),
+                for (final match in accepted)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: MatchCard(match: match),
+                  ),
+                const SizedBox(height: 6),
               ],
               if (suggestions.isNotEmpty) ...[
                 SectionHeading(
@@ -430,9 +612,9 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                       ? 'Smart NGO matches'
                       : 'Alternative matches',
                   subtitle:
-                      'Rule-based ranking by category, urgency, quantity '
-                      'coverage and distance. Runs offline and shows why each '
-                      'NGO was suggested.',
+                      'Smart ranking by location distance, category and item '
+                      'words. It runs on the device, so it needs no paid service '
+                      'and works offline. Each card shows why it matched.',
                   action: 'Refresh',
                   onAction: _recompute,
                 ),
@@ -633,7 +815,8 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
                 Expanded(
                   child: Text(
                     'The NGO confirmed receipt. They will complete the donation '
-                    'once it is recorded in their inventory.',
+                    'once it is recorded in their inventory. Proof of delivery '
+                    'appears on this page when the NGO adds it.',
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
@@ -680,6 +863,19 @@ class _DonationDetailScreenState extends ConsumerState<DonationDetailScreen> {
             ),
           ),
         );
+        if (!donation.hasProof) {
+          widgets.add(const SizedBox(height: 10));
+          widgets.add(
+            SizedBox(
+              height: 50,
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : _addProof,
+                icon: const Icon(Icons.add_a_photo_outlined),
+                label: const Text('Add proof of delivery'),
+              ),
+            ),
+          );
+        }
       }
     } else if (isAdmin && donation.status.isOpen) {
       if (donation.status == DonationStatus.awaitingPickup ||

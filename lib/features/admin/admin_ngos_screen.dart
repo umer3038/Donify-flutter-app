@@ -57,10 +57,7 @@ class _PartnersTab extends ConsumerStatefulWidget {
 class _PartnersTabState extends ConsumerState<_PartnersTab> {
   bool _pendingOnly = false;
 
-  Future<void> _setVerification(
-    Ngo ngo,
-    VerificationStatus status,
-  ) async {
+  Future<void> _setVerification(Ngo ngo, VerificationStatus status) async {
     try {
       await ref
           .read(ngoRepositoryProvider)
@@ -70,7 +67,10 @@ class _PartnersTabState extends ConsumerState<_PartnersTab> {
             actorId: widget.user.id,
           );
       if (mounted) {
-        showMessage(context, '${ngo.name} is now ${status.label.toLowerCase()}.');
+        showMessage(
+          context,
+          '${ngo.name} is now ${status.label.toLowerCase()}.',
+        );
       }
     } catch (error) {
       if (mounted) showError(context, error);
@@ -81,11 +81,7 @@ class _PartnersTabState extends ConsumerState<_PartnersTab> {
     try {
       await ref
           .read(ngoRepositoryProvider)
-          .setActive(
-            ngoId: ngo.id,
-            active: active,
-            actorId: widget.user.id,
-          );
+          .setActive(ngoId: ngo.id, active: active, actorId: widget.user.id);
       if (mounted) {
         showMessage(
           context,
@@ -99,13 +95,11 @@ class _PartnersTabState extends ConsumerState<_PartnersTab> {
 
   @override
   Widget build(BuildContext context) {
-    final ngos =
-        ref.watch(ngosProvider).asData?.value ?? const <Ngo>[];
+    final ngos = ref.watch(ngosProvider).asData?.value ?? const <Ngo>[];
     final visible = _pendingOnly
         ? ngos
               .where(
-                (ngo) =>
-                    ngo.verificationStatus == VerificationStatus.pending,
+                (ngo) => ngo.verificationStatus == VerificationStatus.pending,
               )
               .toList()
         : ngos;
@@ -222,8 +216,12 @@ class _NgoAdminCard extends StatelessWidget {
                     children: [
                       StatusPill(
                         label: ngo.verificationStatus.label,
-                        color: colorForVerification(context, ngo.verificationStatus),
-                        background: backgroundForVerification(context, 
+                        color: colorForVerification(
+                          context,
+                          ngo.verificationStatus,
+                        ),
+                        background: backgroundForVerification(
+                          context,
                           ngo.verificationStatus,
                         ),
                       ),
@@ -281,7 +279,9 @@ class _NgoAdminCard extends StatelessWidget {
                   TextButton.icon(
                     onPressed: onToggleActive,
                     icon: Icon(
-                      ngo.active ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                      ngo.active
+                          ? Icons.pause_circle_outline
+                          : Icons.play_circle_outline,
                       size: 16,
                     ),
                     label: Text(ngo.active ? 'Suspend' : 'Reactivate'),
@@ -312,10 +312,7 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
     try {
       await ref
           .read(ngoRepositoryProvider)
-          .closeRequest(
-            requestId: view.request.id,
-            actorId: widget.user.id,
-          );
+          .closeRequest(requestId: view.request.id, actorId: widget.user.id);
       if (mounted) showMessage(context, 'Request closed.');
     } catch (error) {
       if (mounted) showError(context, error);
@@ -335,8 +332,12 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
       urgency: request.urgency,
       status: RequestStatus.fulfilled,
       description: request.description,
+      pickupAddress: request.pickupAddress,
+      lat: request.lat,
+      lng: request.lng,
       neededBy: request.neededBy,
       createdAt: request.createdAt,
+      updatedAt: request.updatedAt,
     );
     try {
       await ref
@@ -404,12 +405,16 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           CircleAvatar(
-                            backgroundColor: backgroundForUrgency(context, 
+                            backgroundColor: backgroundForUrgency(
+                              context,
                               view.request.urgency,
                             ),
                             child: Icon(
                               iconForCategory(view.request.category),
-                              color: colorForUrgency(context, view.request.urgency),
+                              color: colorForUrgency(
+                                context,
+                                view.request.urgency,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -436,24 +441,29 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                               ],
                             ),
                           ),
-                          PopupMenuButton<String>(
-                            tooltip: 'Request actions',
-                            onSelected: (value) => switch (value) {
-                              'fulfil' => _markFulfilled(view),
-                              'close' => _close(view),
-                              _ => null,
-                            },
-                            itemBuilder: (context) => const [
-                              PopupMenuItem(
-                                value: 'fulfil',
-                                child: Text('Mark fulfilled'),
-                              ),
-                              PopupMenuItem(
-                                value: 'close',
-                                child: Text('Close request'),
-                              ),
-                            ],
-                          ),
+                          if (view.request.status.isOpen) ...[
+                            const SizedBox(width: 8),
+                            PopupMenuButton<String>(
+                              tooltip: 'Request actions',
+                              onSelected: (value) => switch (value) {
+                                'fulfil' => _markFulfilled(view),
+                                'close' => _close(view),
+                                _ => null,
+                              },
+                              itemBuilder: (context) => [
+                                if (view.request.quantityFulfilled <
+                                    view.request.quantityRequested)
+                                  const PopupMenuItem(
+                                    value: 'fulfil',
+                                    child: Text('Mark fulfilled'),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'close',
+                                  child: Text('Close request'),
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 10),
@@ -468,8 +478,12 @@ class _RequestsTabState extends ConsumerState<_RequestsTab> {
                           ),
                           StatusPill(
                             label: view.request.urgency.label,
-                            color: colorForUrgency(context, view.request.urgency),
-                            background: backgroundForUrgency(context, 
+                            color: colorForUrgency(
+                              context,
+                              view.request.urgency,
+                            ),
+                            background: backgroundForUrgency(
+                              context,
                               view.request.urgency,
                             ),
                           ),

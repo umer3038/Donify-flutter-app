@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/enums.dart';
 import '../../core/formatting.dart';
+import '../../core/ui_helpers.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/pickup_location_field.dart';
 import '../../domain/models/match.dart';
 import '../../domain/models/ngo_request.dart';
 import '../../domain/models/user.dart';
+import '../../domain/parsing/donation_parse_service.dart';
+import '../../domain/parsing/donation_text_parser.dart';
 import '../../styles/app_styles.dart';
 import '../matching/match_card.dart';
 import 'donation_detail_screen.dart';
@@ -37,11 +40,15 @@ class _DonationComposerScreenState
   final _quantityCtrl = TextEditingController(text: '1');
   final _unitCtrl = TextEditingController(text: 'items');
   final _addressCtrl = TextEditingController();
+  final _freeTextCtrl = TextEditingController();
 
   late ItemCategory _category;
   String? _preferredNgoId;
   String _condition = 'Good';
   bool _saving = false;
+  bool _parsing = false;
+  ParseOutcome? _parseResult;
+  String? _usedParsedTitle;
   double? _lat;
   double? _lng;
 
@@ -70,6 +77,7 @@ class _DonationComposerScreenState
     _quantityCtrl.dispose();
     _unitCtrl.dispose();
     _addressCtrl.dispose();
+    _freeTextCtrl.dispose();
     super.dispose();
   }
 
@@ -101,6 +109,58 @@ class _DonationComposerScreenState
       // readable address.
     }
   }
+
+  /// Reads the donor's own words. The result waits for a confirmation tap, so
+  /// nothing fills the form by itself.
+  Future<void> _readText() async {
+    final text = _freeTextCtrl.text.trim();
+    if (text.length < 3) {
+      showMessage(
+        context,
+        'Type a short sentence first, like "2 boxes of pasta".',
+      );
+      return;
+    }
+    setState(() => _parsing = true);
+    try {
+      final outcome = await ref.read(donationParseServiceProvider).parse(text);
+      if (!mounted) return;
+      setState(() => _parseResult = outcome);
+      if (outcome.items.isEmpty) {
+        showMessage(
+          context,
+          'We found no item in that text. Type the item name, or fill the form '
+          'by hand.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _parsing = false);
+    }
+  }
+
+  /// Fills the form from one confirmed item. The donor checks the values and
+  /// presses Post.
+  void _useParsed(ParsedDonation item) {
+    _titleCtrl.text = item.title;
+    _quantityCtrl.text = '${item.quantity}';
+    _unitCtrl.text = item.unit;
+    if (item.condition != null) _condition = item.condition!;
+    if (_descriptionCtrl.text.trim().isEmpty && item.description.isNotEmpty) {
+      _descriptionCtrl.text = item.description;
+    }
+    setState(() {
+      _category = item.category;
+      _preferredNgoId = null;
+      _usedParsedTitle = item.title;
+    });
+    showMessage(context, 'Fields filled. Check them, then post.');
+  }
+
+  void _clearParsed() => setState(() {
+    _parseResult = null;
+    _usedParsedTitle = null;
+    _freeTextCtrl.clear();
+  });
 
   Future<void> _save() async {
     if (_titleCtrl.text.trim().isEmpty) {
@@ -216,6 +276,17 @@ class _DonationComposerScreenState
           Text(
             'We match your item with verified NGOs requesting it, ranked by urgency, quantity and distance.',
             style: TextStyle(color: context.palette.textLight, height: 1.4),
+          ),
+          const SizedBox(height: 22),
+          _QuickTextCard(
+            controller: _freeTextCtrl,
+            parsing: _parsing,
+            result: _parseResult,
+            usedTitle: _usedParsedTitle,
+            aiEnabled: ref.read(donationParseServiceProvider).aiEnabled,
+            onRead: _readText,
+            onUse: _useParsed,
+            onClear: _clearParsed,
           ),
           const SizedBox(height: 22),
           const Text('Category', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -396,6 +467,200 @@ class _DonationComposerScreenState
   Future<void> _pickTime() async {
     final picked = await showTimePicker(context: context, initialTime: _time);
     if (picked != null) setState(() => _time = picked);
+  }
+}
+
+/// Type-in-your-own-words helper. It only fills the form after the donor taps
+/// an item, so a wrong guess never posts itself.
+class _QuickTextCard extends StatelessWidget {
+  const _QuickTextCard({
+    required this.controller,
+    required this.parsing,
+    required this.result,
+    required this.usedTitle,
+    required this.aiEnabled,
+    required this.onRead,
+    required this.onUse,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final bool parsing;
+  final ParseOutcome? result;
+  final String? usedTitle;
+  final bool aiEnabled;
+  final VoidCallback onRead;
+  final ValueChanged<ParsedDonation> onUse;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 18, color: palette.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Type it in your own words',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            'One line is enough, for example: "2 boxes of pasta and a gently '
+            'used jacket". We fill the fields, you check them.',
+            style: TextStyle(
+              fontSize: 11,
+              color: palette.textLight,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: controller,
+            maxLines: 2,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              hintText: '20 kg of rice and gently used blankets',
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: parsing ? null : onRead,
+                  icon: parsing
+                      ? const SizedBox(
+                          height: 14,
+                          width: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.text_snippet_outlined, size: 16),
+                  label: Text(parsing ? 'Reading...' : 'Read my text'),
+                ),
+              ),
+              if (result != null)
+                TextButton(onPressed: onClear, child: const Text('Clear')),
+            ],
+          ),
+          if (result != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              result!.message ?? result!.sourceLabel,
+              style: TextStyle(fontSize: 10, color: palette.textLight),
+            ),
+            const SizedBox(height: 6),
+            if (result!.items.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  'No item found. Type the item name, such as rice or blankets.',
+                  style: TextStyle(fontSize: 11, color: palette.textLight),
+                ),
+              ),
+            for (final item in result!.items)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: palette.primarySoft,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Icon(
+                        iconForCategory(item.category),
+                        size: 16,
+                        color: palette.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            '${quantityLabel(item.quantity, item.unit)} · '
+                            '${item.category.label}',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: palette.textLight,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (usedTitle == item.title)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.check_circle,
+                              size: 14,
+                              color: palette.success,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'In the form',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: palette.success,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      TextButton(
+                        onPressed: () => onUse(item),
+                        child: const Text('Use'),
+                      ),
+                  ],
+                ),
+              ),
+            if (result!.items.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Each item is one donation. Use the first item, post it, then '
+                  'post the next one.',
+                  style: TextStyle(fontSize: 10, color: palette.textLight),
+                ),
+              ),
+          ],
+          const SizedBox(height: 4),
+          Text(
+            aiEnabled
+                ? 'The AI reader runs on a free proxy. If it is offline, the '
+                      'built-in word list reads your text.'
+                : 'The built-in word list reads your text on this device.',
+            style: TextStyle(fontSize: 10, color: palette.textLight),
+          ),
+        ],
+      ),
+    );
   }
 }
 

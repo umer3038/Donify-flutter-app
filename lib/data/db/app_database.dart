@@ -23,7 +23,7 @@ class AppDatabase {
   final _changeSignal = StreamController<void>.broadcast();
   final _uuid = const Uuid();
 
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 10;
 
   /// How long an NGO must wait before publishing another request in the same
   /// category after one of its requests is accepted, fulfilled or closed.
@@ -92,6 +92,18 @@ class AppDatabase {
     final columns = await db.rawQuery('PRAGMA table_info($table)');
     if (columns.any((row) => row['name'] == column)) return;
     await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+  }
+
+  static Future<bool> _tableHasColumns(
+    Database db,
+    String table,
+    List<String> required,
+  ) async {
+    if (!await _tableExists(db, table)) return false;
+    final columns = (await db.rawQuery('PRAGMA table_info($table)'))
+        .map((row) => row['name'])
+        .toSet();
+    return required.every(columns.contains);
   }
 
   static Future<bool> _columnExists(
@@ -322,6 +334,197 @@ class AppDatabase {
           'UPDATE donations SET points_awarded = 1 '
           "WHERE status = 'completed'",
         );
+      }
+    }
+    if (oldVersion < 6) {
+      // Proof of delivery: the NGO records a photo and/or a short note when
+      // the items arrive, and the donor sees the same record.
+      await _addColumnIfMissing(db, 'donations', 'proof_photo', 'TEXT');
+      await _addColumnIfMissing(db, 'donations', 'proof_note', 'TEXT');
+      await _addColumnIfMissing(db, 'donations', 'proof_at', 'TEXT');
+    }
+    if (oldVersion < 7) {
+      // Two-sided handoff: the donor photographs the pickup, then the NGO
+      // photographs what it received. Both photos are needed to complete.
+      await _addColumnIfMissing(db, 'donations', 'pickup_photo', 'TEXT');
+      await _addColumnIfMissing(db, 'donations', 'pickup_at', 'TEXT');
+    }
+    if (oldVersion < 8) {
+      // Auto rules can now notify the donor instead of creating anything.
+      await _addColumnIfMissing(
+        db,
+        'auto_rules',
+        'notify_only',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (oldVersion < 9) {
+      // Explainable matching: the per-factor breakdown of every stored score,
+      // plus one shared row of tunable weights.
+      await _addColumnIfMissing(db, 'matches', 'factors', 'TEXT');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS matching_config (
+          id TEXT PRIMARY KEY,
+          distance REAL NOT NULL DEFAULT 0.30,
+          category REAL NOT NULL DEFAULT 0.25,
+          quantity REAL NOT NULL DEFAULT 0.20,
+          urgency REAL NOT NULL DEFAULT 0.15,
+          reliability REAL NOT NULL DEFAULT 0.10,
+          updated_at TEXT NOT NULL
+        )
+      ''');
+    }
+    if (oldVersion < 10) {
+      // Notifications are addressed to user ids that may not have their full
+      // profile on this device (Firestore only shares a profile with its owner
+      // and administrators). Drop the foreign key to `users` so such rows can
+      // still be stored and synced; the recipient's own device keeps the row.
+      if (await _tableExists(db, 'notifications')) {
+        final columns = (await db.rawQuery('PRAGMA table_info(notifications)'))
+            .map((row) => row['name'].toString())
+            .toSet();
+        String source(String column, String fallback) =>
+            columns.contains(column) ? column : fallback;
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS notifications_v10 (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'system',
+            entity_type TEXT,
+            entity_id TEXT,
+            dedupe_key TEXT,
+            read_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+          )
+        ''');
+        await db.execute('''
+          INSERT OR REPLACE INTO notifications_v10
+            (id, user_id, title, body, kind, entity_type, entity_id, dedupe_key,
+             read_at, created_at, updated_at)
+          SELECT
+            ${source('id', "''")} AS id,
+            ${source('user_id', "''")} AS user_id,
+            ${source('title', "''")} AS title,
+            ${source('body', "''")} AS body,
+            ${source('kind', "'system'")} AS kind,
+            ${source('entity_type', 'NULL')} AS entity_type,
+            ${source('entity_id', 'NULL')} AS entity_id,
+            ${source('dedupe_key', 'NULL')} AS dedupe_key,
+            ${source('read_at', 'NULL')} AS read_at,
+            ${source('created_at', "''")} AS created_at,
+            ${source('updated_at', 'NULL')} AS updated_at
+          FROM notifications
+        ''');
+        await db.execute('DROP TABLE notifications');
+        await db.execute(
+          'ALTER TABLE notifications_v10 RENAME TO notifications',
+        );
+        await _createIndexIfPossible(
+          db,
+          'idx_notifications_user',
+          'notifications',
+          ['user_id', 'created_at'],
+        );
+        await _createIndexIfPossible(
+          db,
+          'idx_notifications_unread',
+          'notifications',
+          ['user_id', 'read_at'],
+        );
+        await _createIndexIfPossible(
+          db,
+          'idx_notifications_dedupe',
+          'notifications',
+          ['user_id', 'dedupe_key'],
+          unique: true,
+          where: 'dedupe_key IS NOT NULL',
+        );
+      }
+
+      // Shared notification routing directory. Firestore rules only let an
+      // account read its own profile (or an administrator read every profile),
+      // so devices need a small non-sensitive list of who belongs to which NGO
+      // and who is active to address notifications. It holds no name, email,
+      // phone or address.
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS user_directory (
+          id TEXT PRIMARY KEY,
+          role TEXT NOT NULL DEFAULT 'donor',
+          ngo_id TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          updated_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_user_directory_ngo '
+        'ON user_directory (ngo_id, status)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_user_directory_role '
+        'ON user_directory (role, status)',
+      );
+      if (await _tableExists(db, 'users') &&
+          await _columnExists(db, 'users', 'id')) {
+        final columns = (await db.rawQuery('PRAGMA table_info(users)'))
+            .map((row) => row['name'].toString())
+            .toSet();
+        final roleColumn = columns.contains('role') ? 'role' : "'donor'";
+        final ngoColumn = columns.contains('ngo_id') ? 'ngo_id' : 'NULL';
+        final statusColumn = columns.contains('status') ? 'status' : "'active'";
+        final updatedColumn = columns.contains('updated_at')
+            ? 'updated_at'
+            : "''";
+        final users = await db.rawQuery(
+          'SELECT id, $roleColumn AS role, $ngoColumn AS ngo_id, '
+          '$statusColumn AS status, $updatedColumn AS updated_at FROM users',
+        );
+        final now = serializeDate(DateTime.now());
+        final canQueue = await _tableHasColumns(db, 'sync_outbox', const [
+          'id',
+          'entity_type',
+          'entity_id',
+          'operation',
+          'payload',
+          'attempts',
+          'last_error',
+          'created_at',
+          'synced_at',
+        ]);
+        for (final row in users) {
+          final id = row['id'] as String?;
+          if (id == null || id.isEmpty) continue;
+          final rawUpdated = row['updated_at'] as String?;
+          final directoryRow = <String, Object?>{
+            'id': id,
+            'role': (row['role'] as String?) ?? UserRole.donor.name,
+            'ngo_id': row['ngo_id'],
+            'status': (row['status'] as String?) ?? AccountStatus.active.name,
+            'updated_at': rawUpdated == null || rawUpdated.isEmpty
+                ? now
+                : rawUpdated,
+          };
+          await db.insert(
+            'user_directory',
+            directoryRow,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          if (canQueue) {
+            await db.insert('sync_outbox', {
+              'id': const Uuid().v4(),
+              'entity_type': 'user_directory',
+              'entity_id': id,
+              'operation': 'upsert',
+              'payload': jsonEncode(directoryRow),
+              'attempts': 0,
+              'last_error': null,
+              'created_at': now,
+              'synced_at': null,
+            });
+          }
+        }
       }
     }
   }
@@ -592,12 +795,56 @@ class AppDatabase {
     required Map<String, Object?> payload,
     DatabaseExecutor? executor,
   }) async {
-    await (executor ?? db).insert('sync_outbox', {
+    final target = executor ?? db;
+    await target.insert('sync_outbox', {
       'id': newId(),
       'entity_type': entityType,
       'entity_id': entityId,
       'operation': operation,
       'payload': jsonEncode(payload),
+      'attempts': 0,
+      'last_error': null,
+      'created_at': serializeDate(DateTime.now()),
+      'synced_at': null,
+    });
+    // Every user profile write also refreshes the lightweight directory row
+    // that other devices use to route notifications. Keeping this in one place
+    // means role, NGO and status changes can never leave the directory stale.
+    if (entityType == 'user' &&
+        operation == 'upsert' &&
+        (payload.containsKey('role') ||
+            payload.containsKey('status') ||
+            payload.containsKey('ngo_id'))) {
+      await _enqueueUserDirectory(target, entityId, payload);
+    }
+  }
+
+  Future<void> _enqueueUserDirectory(
+    DatabaseExecutor target,
+    String entityId,
+    Map<String, Object?> payload,
+  ) async {
+    final id = (payload['id'] as String?) ?? entityId;
+    if (id.isEmpty) return;
+    final directoryRow = <String, Object?>{
+      'id': id,
+      'role': (payload['role'] as String?) ?? UserRole.donor.name,
+      'ngo_id': payload['ngo_id'],
+      'status': (payload['status'] as String?) ?? AccountStatus.active.name,
+      'updated_at': payload['updated_at'] ?? serializeDate(DateTime.now()),
+    };
+    // Safe to REPLACE: nothing references `user_directory` with a foreign key.
+    await target.insert(
+      'user_directory',
+      directoryRow,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await target.insert('sync_outbox', {
+      'id': newId(),
+      'entity_type': 'user_directory',
+      'entity_id': id,
+      'operation': 'upsert',
+      'payload': jsonEncode(directoryRow),
       'attempts': 0,
       'last_error': null,
       'created_at': serializeDate(DateTime.now()),
@@ -639,6 +886,8 @@ class AppDatabase {
   /// User rows use [AppUser.toSyncMap] so credentials are never uploaded.
   Future<void> enqueueAllRowsForSync() async {
     for (final entityType in syncEntityOrder) {
+      // Directory rows are queued alongside their user profile below.
+      if (entityType == 'user_directory') continue;
       final table = entityTables[entityType];
       if (table == null) continue;
       final rows = await db.query(table);
@@ -803,6 +1052,7 @@ class AppDatabase {
 
   static const Map<String, String> entityTables = {
     'user': 'users',
+    'user_directory': 'user_directory',
     'ngo': 'ngos',
     'ngo_request': 'ngo_requests',
     'donation': 'donations',
@@ -812,11 +1062,13 @@ class AppDatabase {
     'notification': 'notifications',
     'audit_log': 'audit_logs',
     'cooldown': 'ngo_category_cooldowns',
+    'matching_config': 'matching_config',
   };
 
   /// Entity types in dependency order, used for the initial remote pull.
   static const List<String> syncEntityOrder = [
     'user',
+    'user_directory',
     'ngo',
     'ngo_request',
     'schedule',
@@ -826,6 +1078,7 @@ class AppDatabase {
     'notification',
     'audit_log',
     'cooldown',
+    'matching_config',
   ];
 
   static DateTime? _rowTimestamp(String table, Map<String, Object?> row) {
@@ -888,6 +1141,23 @@ class AppDatabase {
       if (deletedAt != null && !remoteAt.isAfter(deletedAt)) return false;
     }
 
+    // Notifications are addressed to a local user id. The rules let every
+    // signed-in member read the collection, so only keep the ones addressed
+    // to a profile this device already mirrors; the recipient's device holds
+    // its own profile and therefore receives its own inbox.
+    if (table == 'notifications') {
+      final userId = values['user_id'];
+      if (userId is! String || userId.isEmpty) return false;
+      final known = await db.query(
+        'users',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (known.isEmpty) return false;
+    }
+
     if (table == 'ngo_category_cooldowns') {
       values['ngo_id'] ??= entityId.split('::').first;
       values['category'] ??= entityId.split('::').last;
@@ -907,18 +1177,25 @@ class AppDatabase {
       merged['password_iterations'] ??= 12000;
       merged['failed_attempts'] ??= 0;
     }
-    if (table == 'ngo_category_cooldowns') {
+    // Never use `ConflictAlgorithm.replace` here. REPLACE deletes the existing
+    // row before it inserts the new one, and that delete fires the
+    // `ON DELETE CASCADE` rules, so a remote update would wipe the local
+    // sessions, donations and matches that belong to the row.
+    if (existing == null) {
       await db.insert(
         table,
         merged,
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else if (table == 'ngo_category_cooldowns') {
+      await db.update(
+        table,
+        merged,
+        where: 'ngo_id = ? AND category = ?',
+        whereArgs: [merged['ngo_id'], merged['category']],
       );
     } else {
-      await db.insert(
-        table,
-        merged,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await db.update(table, merged, where: 'id = ?', whereArgs: [entityId]);
     }
     notifyChanged();
     return true;
@@ -1018,9 +1295,12 @@ class AppDatabase {
   }
 
   /// Active user ids attached to an NGO, used to fan out notifications.
+  ///
+  /// Reads the routing directory rather than `users`, because Firestore only
+  /// shares a full profile with its owner and administrators.
   Future<List<String>> userIdsForNgo(String ngoId) async {
     final rows = await db.query(
-      'users',
+      'user_directory',
       columns: ['id'],
       where: 'ngo_id = ? AND status = ?',
       whereArgs: [ngoId, AccountStatus.active.name],
@@ -1030,12 +1310,39 @@ class AppDatabase {
 
   Future<List<String>> adminUserIds() async {
     final rows = await db.query(
-      'users',
+      'user_directory',
       columns: ['id'],
       where: 'role = ? AND status = ?',
       whereArgs: [UserRole.admin.name, AccountStatus.active.name],
     );
     return [for (final row in rows) row['id'] as String];
+  }
+
+  /// Local profile id linked to the signed-in Firebase account, when this
+  /// device already mirrors that account.
+  Future<String?> localUserIdForFirebaseUid(String firebaseUid) async {
+    final rows = await db.query(
+      'users',
+      columns: ['id'],
+      where: 'firebase_uid = ?',
+      whereArgs: [firebaseUid],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['id'] as String?;
+  }
+
+  /// Whether the local mirror marks [firebaseUid] as an administrator. Admins
+  /// may read the full user collection; everyone else only their own profile.
+  Future<bool> isAdminForFirebaseUid(String firebaseUid) async {
+    final rows = await db.query(
+      'users',
+      columns: ['role'],
+      where: 'firebase_uid = ?',
+      whereArgs: [firebaseUid],
+      limit: 1,
+    );
+    return rows.isNotEmpty && rows.first['role'] == UserRole.admin.name;
   }
 
   static const List<String> _schema = [
@@ -1072,6 +1379,15 @@ class AppDatabase {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (ngo_id) REFERENCES ngos (id) ON DELETE SET NULL
+    )
+    ''',
+    '''
+    CREATE TABLE user_directory (
+      id TEXT PRIMARY KEY,
+      role TEXT NOT NULL DEFAULT 'donor',
+      ngo_id TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      updated_at TEXT NOT NULL
     )
     ''',
     '''
@@ -1150,6 +1466,11 @@ class AppDatabase {
       cancelled_at TEXT,
       cancelled_by TEXT,
       points_awarded INTEGER NOT NULL DEFAULT 0,
+      proof_photo TEXT,
+      proof_note TEXT,
+      proof_at TEXT,
+      pickup_photo TEXT,
+      pickup_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (donor_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -1202,6 +1523,7 @@ class AppDatabase {
       month_key TEXT NOT NULL DEFAULT '',
       month_count INTEGER NOT NULL DEFAULT 0,
       auto_queue INTEGER NOT NULL DEFAULT 1,
+      notify_only INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (donor_id) REFERENCES users (id) ON DELETE CASCADE
@@ -1215,6 +1537,7 @@ class AppDatabase {
       ngo_id TEXT NOT NULL,
       score REAL NOT NULL,
       reasons TEXT NOT NULL DEFAULT '',
+      factors TEXT,
       quantity INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'suggested',
       created_at TEXT NOT NULL,
@@ -1261,8 +1584,7 @@ class AppDatabase {
       dedupe_key TEXT,
       read_at TEXT,
       created_at TEXT NOT NULL,
-      updated_at TEXT,
-      FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+      updated_at TEXT
     )
     ''',
     '''
@@ -1274,6 +1596,17 @@ class AppDatabase {
       started_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
       PRIMARY KEY (ngo_id, category)
+    )
+    ''',
+    '''
+    CREATE TABLE matching_config (
+      id TEXT PRIMARY KEY,
+      distance REAL NOT NULL DEFAULT 0.30,
+      category REAL NOT NULL DEFAULT 0.25,
+      quantity REAL NOT NULL DEFAULT 0.20,
+      urgency REAL NOT NULL DEFAULT 0.15,
+      reliability REAL NOT NULL DEFAULT 0.10,
+      updated_at TEXT NOT NULL
     )
     ''',
     '''
@@ -1314,5 +1647,7 @@ class AppDatabase {
     'CREATE INDEX idx_ngos_location ON ngos (lat, lng)',
     'CREATE INDEX idx_donations_location ON donations (lat, lng)',
     'CREATE INDEX idx_ngo_requests_location ON ngo_requests (lat, lng)',
+    'CREATE INDEX idx_user_directory_ngo ON user_directory (ngo_id, status)',
+    'CREATE INDEX idx_user_directory_role ON user_directory (role, status)',
   ];
 }

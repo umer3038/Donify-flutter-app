@@ -56,3 +56,8 @@ app.*.map.json
 # Firebase CLI deploy cache
 .firebase/
 
+# Cloudflare Worker dependencies and local state
+worker/**/node_modules/
+worker/**/.wrangler/
+worker/**/.dev.vars
+

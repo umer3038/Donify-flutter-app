@@ -62,7 +62,8 @@ class AdminRepository {
         (requestTotals.first['fulfilled'] as num?)?.toInt() ?? 0;
 
     final matchAverage = await _db.db.rawQuery(
-      "SELECT AVG(score) AS average FROM matches WHERE status != 'dismissed'",
+      "SELECT AVG(score) AS average, COUNT(*) AS count FROM matches "
+      "WHERE status != 'dismissed'",
     );
 
     final openDonations =
@@ -105,6 +106,7 @@ class AdminRepository {
       totalFulfilledItems: fulfilled,
       averageMatchScore:
           (matchAverage.first['average'] as num?)?.toDouble() ?? 0,
+      matchCount: (matchAverage.first['count'] as num?)?.toInt() ?? 0,
       byCategory: byCategory,
       pendingSyncChanges: await _count(
         'sync_outbox',

@@ -1,0 +1,13 @@
+{
+  "name": "donify-parse",
+  "private": true,
+  "description": "Free proxy that reads a donation sentence with Gemini for the Donify app.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^3.0.0"
+  }
+}

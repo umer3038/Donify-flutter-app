@@ -22,6 +22,7 @@ class FirestoreRemoteApi implements RemoteApi {
 
   static const List<String> entityOrder = [
     'user',
+    'user_directory',
     'ngo',
     'ngo_request',
     'schedule',
@@ -31,12 +32,14 @@ class FirestoreRemoteApi implements RemoteApi {
     'notification',
     'audit_log',
     'cooldown',
+    'matching_config',
   ];
 
   /// Firestore collection for each entity type. Plural names keep the
   /// console readable and match `firestore.rules`.
   static const Map<String, String> collectionNames = {
     'user': 'donify_users',
+    'user_directory': 'donify_user_directory',
     'ngo': 'donify_ngos',
     'ngo_request': 'donify_ngo_requests',
     'donation': 'donify_donations',
@@ -46,6 +49,7 @@ class FirestoreRemoteApi implements RemoteApi {
     'notification': 'donify_notifications',
     'audit_log': 'donify_audit_logs',
     'cooldown': 'donify_cooldowns',
+    'matching_config': 'donify_matching_config',
   };
 
   @override
@@ -54,6 +58,9 @@ class FirestoreRemoteApi implements RemoteApi {
   /// Firestore rules require a signed-in user, so writes wait for sign-in.
   @override
   bool get isReady => FirebaseAuth.instance.currentUser != null;
+
+  @override
+  String? get currentUserId => FirebaseAuth.instance.currentUser?.uid;
 
   @override
   Stream<bool> get readyChanges =>
@@ -71,6 +78,14 @@ class FirestoreRemoteApi implements RemoteApi {
 
   static String _safeId(String id) => id.replaceAll('/', '_');
 
+  /// Firestore compares `updated_at` as text, so every new document uses the
+  /// same UTC form. A local ISO string and a UTC string would not sort the same
+  /// way, and an incremental pull could then skip a row.
+  static String _utcIso(Object? value) {
+    final parsed = DateTime.tryParse('${value ?? ''}');
+    return (parsed ?? DateTime.now()).toUtc().toIso8601String();
+  }
+
   @override
   Future<void> push(SyncOperation operation) async {
     final now = DateTime.now().toUtc().toIso8601String();
@@ -87,10 +102,9 @@ class FirestoreRemoteApi implements RemoteApi {
     final payload = <String, Object?>{
       ...operation.payload,
       'entity_id': operation.entityId,
-      'updated_at':
-          operation.payload['updated_at'] ??
-          operation.createdAt?.toUtc().toIso8601String() ??
-          now,
+      'updated_at': _utcIso(
+        operation.payload['updated_at'] ?? operation.createdAt,
+      ),
       'deleted_at': null,
       'server_updated_at': FieldValue.serverTimestamp(),
     };
@@ -101,7 +115,15 @@ class FirestoreRemoteApi implements RemoteApi {
   Future<List<Map<String, Object?>>> pull({
     required String entityType,
     DateTime? since,
+    bool allUsers = true,
+    String? ownUserId,
   }) async {
+    // Firestore rules only allow a non-administrator to read their own profile
+    // document, so never query the whole users collection for them. The own
+    // document is fetched in full every pass and merged by last-write-wins.
+    if (entityType == 'user' && !allUsers) {
+      return _pullOwnProfile(ownUserId);
+    }
     Query<Map<String, dynamic>> query = _collection(entityType);
     if (since != null) {
       query = query.where(
@@ -113,6 +135,45 @@ class FirestoreRemoteApi implements RemoteApi {
     return [
       for (final doc in snapshot.docs)
         {...doc.data(), 'entity_id': doc.id, 'entity_type': entityType},
+    ];
+  }
+
+  Future<List<Map<String, Object?>>> _pullOwnProfile(String? ownUserId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const [];
+    final documentId = (ownUserId == null || ownUserId.isEmpty)
+        ? uid
+        : ownUserId;
+    final snapshot = await _doc('user', documentId).get();
+    var data = snapshot.data();
+    var resolvedId = documentId;
+    if (data == null && documentId != uid) {
+      // Offline-created accounts linked later can also exist under the Firebase
+      // uid; accept whichever document the server holds.
+      final fallback = await _doc('user', uid).get();
+      data = fallback.data();
+      resolvedId = fallback.id;
+    }
+    if (data == null) {
+      try {
+        // A legacy profile keeps its local id and is linked through
+        // `firebase_uid`; the rules allow this exact lookup once linked.
+        final linked = await _collection('user')
+            .where('firebase_uid', isEqualTo: uid)
+            .limit(1)
+            .get();
+        if (linked.docs.isNotEmpty) {
+          data = linked.docs.first.data();
+          resolvedId = linked.docs.first.id;
+        }
+      } catch (_) {
+        // Unlinked legacy profiles may stay unreadable by rule; the local
+        // mirror remains the source of truth on this device.
+      }
+    }
+    if (data == null) return const [];
+    return [
+      {...data, 'entity_id': resolvedId, 'entity_type': 'user'},
     ];
   }
 
@@ -133,26 +194,40 @@ class FirestoreRemoteApi implements RemoteApi {
     required String field,
     required Object? value,
   }) async {
-    final snapshot = await _collection(
-      entityType,
-    ).where(field, isEqualTo: value).limit(1).get();
+    final snapshot = await _collection(entityType)
+        .where(field, isEqualTo: value)
+        .limit(1)
+        .get();
     if (snapshot.docs.isEmpty) return null;
     final doc = snapshot.docs.first;
-    return {
-      ...doc.data(),
-      'entity_id': doc.id,
-      'entity_type': entityType,
-    };
+    return {...doc.data(), 'entity_id': doc.id, 'entity_type': entityType};
   }
 
   @override
-  Stream<RemoteChange> watchChanges() {    late final StreamController<RemoteChange> controller;
-    final subscriptions = <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
+  Stream<RemoteChange> watchChanges({bool allUsers = true, String? ownUserId}) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (!allUsers && uid == null) return const Stream<RemoteChange>.empty();
+    late final StreamController<RemoteChange> controller;
+    final subscriptions = <StreamSubscription<dynamic>>[];
 
-    void emit(
-      String entityType,
-      QuerySnapshot<Map<String, dynamic>> snapshot,
-    ) {
+    void emitOwnProfile(DocumentSnapshot<Map<String, dynamic>> snapshot) {
+      final data = snapshot.data();
+      if (data == null || controller.isClosed) return;
+      final deletedAt = data['deleted_at'];
+      controller.add(
+        RemoteChange(
+          entityType: 'user',
+          entityId: '${data['entity_id'] ?? snapshot.id}',
+          data: Map<String, Object?>.from(data),
+          updatedAt: DateTime.tryParse(
+            '${deletedAt ?? data['updated_at'] ?? ''}',
+          )?.toLocal(),
+          deleted: deletedAt != null,
+        ),
+      );
+    }
+
+    void emit(String entityType, QuerySnapshot<Map<String, dynamic>> snapshot) {
       for (final change in snapshot.docChanges) {
         if (change.doc.metadata.hasPendingWrites) continue;
         final data = change.doc.data() ?? const <String, dynamic>{};
@@ -177,6 +252,25 @@ class FirestoreRemoteApi implements RemoteApi {
     controller = StreamController<RemoteChange>(
       onListen: () {
         for (final entityType in entityOrder) {
+          // Only the users collection is restricted by the security rules.
+          // Every other collection stays live for all signed-in members; a
+          // non-administrator listens to just their own profile document.
+          if (entityType == 'user' && !allUsers) {
+            final documentId = (ownUserId == null || ownUserId.isEmpty)
+                ? uid!
+                : ownUserId;
+            subscriptions.add(
+              _doc('user', documentId).snapshots().listen(
+                emitOwnProfile,
+                onError: (Object error, StackTrace stack) {
+                  if (!controller.isClosed) {
+                    controller.addError(error, stack);
+                  }
+                },
+              ),
+            );
+            continue;
+          }
           subscriptions.add(
             _collection(entityType).snapshots().listen(
               (snapshot) => emit(entityType, snapshot),
@@ -199,7 +293,8 @@ class FirestoreRemoteApi implements RemoteApi {
   }
 
   @override
-  Future<bool> claimAdministratorBootstrap() async {    final user = FirebaseAuth.instance.currentUser;
+  Future<bool> claimAdministratorBootstrap() async {
+    final user = FirebaseAuth.instance.currentUser;
     if (user == null) return false;
 
     final doc = _firestore.collection('donify_meta').doc('bootstrap');

@@ -138,6 +138,16 @@ class _PasswordResetScreenState extends ConsumerState<PasswordResetScreen> {
               'set, you can choose a new password right away.',
               style: TextStyle(color: context.palette.textLight, height: 1.4),
             ),
+            const SizedBox(height: 8),
+            Text(
+              'The new password works on this device. On another device, use '
+              'the same security question to set it there too.',
+              style: TextStyle(
+                fontSize: 11,
+                color: context.palette.textLight,
+                height: 1.4,
+              ),
+            ),
             const SizedBox(height: 22),
             const FieldLabel(text: 'Email address'),
             const SizedBox(height: 8),

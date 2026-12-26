@@ -29,6 +29,7 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
       showMessage(
         context,
         'Automation: ${report.donationsCreated} donation(s) created, '
+        '${report.notificationsSent} note(s) sent, '
         '${report.schedulesProcessed} schedule(s) processed.',
       );
     } catch (error) {
@@ -155,10 +156,22 @@ class _AdminOverviewScreenState extends ConsumerState<AdminOverviewScreen> {
             _MetricCard(
               label: 'Avg match score',
               value: '${(metrics.averageMatchScore * 100).round()}%',
-              detail: '$pendingSync change(s) waiting to sync',
+              detail: metrics.matchCount == 0
+                  ? 'No ranked matches yet'
+                  : 'from ${metrics.matchCount} ranked match(es)',
               icon: Icons.auto_awesome_outlined,
             ),
           ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          pendingSync == 0
+              ? 'Everything is synced.'
+              : '$pendingSync change(s) waiting to sync.',
+          style: TextStyle(
+            fontSize: 10,
+            color: context.palette.textLight,
+          ),
         ),
         const SizedBox(height: 20),
         AppCard(

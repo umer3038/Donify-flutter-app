@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/providers.dart';
-import '../../app/theme_controller.dart';
-import '../../core/app_exception.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/profile_avatar.dart';
 import '../../domain/models/user.dart';
 import '../../styles/app_styles.dart';
-import '../auth/change_password_dialog.dart';
 import '../notifications/notifications_screen.dart';
+import '../profile/profile_screen.dart';
 import 'admin_donations_screen.dart';
+import 'admin_matching_screen.dart';
 import 'admin_ngos_screen.dart';
 import 'admin_overview_screen.dart';
 import 'admin_schedules_screen.dart';
@@ -33,6 +32,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     'Overview',
     'Partners',
     'Donations',
+    'Matching',
     'Schedules',
     'Users',
   ];
@@ -41,6 +41,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     Icons.dashboard_outlined,
     Icons.business_outlined,
     Icons.volunteer_activism_outlined,
+    Icons.auto_awesome_outlined,
     Icons.event_repeat_outlined,
     Icons.people_outline,
   ];
@@ -49,17 +50,10 @@ class _AdminShellState extends ConsumerState<AdminShell> {
     Icons.dashboard_rounded,
     Icons.business_rounded,
     Icons.volunteer_activism_rounded,
+    Icons.auto_awesome_rounded,
     Icons.event_repeat_rounded,
     Icons.people_rounded,
   ];
-
-  Future<void> _logout() async {
-    try {
-      await ref.read(authRepositoryProvider).logout();
-    } on AppException catch (error) {
-      if (mounted) showMessage(context, error.message);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -68,6 +62,7 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       AdminOverviewScreen(user: widget.user),
       AdminNgosScreen(user: widget.user),
       AdminDonationsScreen(user: widget.user),
+      AdminMatchingScreen(user: widget.user),
       AdminSchedulesScreen(user: widget.user),
       AdminUsersScreen(user: widget.user),
     ];
@@ -136,74 +131,16 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             ),
           ),
           NotificationBell(user: widget.user),
-          PopupMenuButton<String>(
-            tooltip: 'Account',
-            onSelected: (value) async {
-              switch (value) {
-                case 'password':
-                  await showChangePasswordDialog(context, user: widget.user);
-                case 'appearance':
-                  await showAppearanceSheet(context, ref);
-                case 'logout':
-                  await _logout();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                enabled: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.user.name,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: palette.textDark,
-                      ),
-                    ),
-                    Text(
-                      widget.user.email,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: palette.textLight,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'appearance',
-                child: Row(
-                  children: [
-                    Icon(Icons.palette_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('Appearance'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'password',
-                child: Row(
-                  children: [
-                    Icon(Icons.lock_outline, size: 18),
-                    SizedBox(width: 10),
-                    Text('Change password'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout_rounded, size: 18),
-                    SizedBox(width: 10),
-                    Text('Log out'),
-                  ],
-                ),
-              ),
-            ],
+          IconButton(
+            tooltip: 'Profile',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => ProfileScreen(user: widget.user)),
+            ),
+            icon: ProfileAvatar(
+              name: widget.user.name,
+              photoUrl: widget.user.photoUrl,
+              radius: 16,
+            ),
           ),
           const SizedBox(width: 6),
         ],

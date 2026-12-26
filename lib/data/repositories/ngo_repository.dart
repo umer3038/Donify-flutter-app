@@ -232,15 +232,9 @@ class NgoRepository {
     );
     final ngo = await findNgo(ngoId);
     if (ngo != null) {
-      final users = await _db.db.query(
-        'users',
-        columns: ['id'],
-        where: 'ngo_id = ?',
-        whereArgs: [ngoId],
-      );
-      for (final user in users) {
+      for (final userId in await _db.userIdsForNgo(ngoId)) {
         await _db.addNotification(
-          userId: user['id']! as String,
+          userId: userId,
           title: 'Partner verification updated',
           body: status == VerificationStatus.verified
               ? '${ngo.name} is verified. You can publish requests and receive '
@@ -276,15 +270,9 @@ class NgoRepository {
     );
     final ngo = await findNgo(ngoId);
     if (ngo != null) {
-      final users = await _db.db.query(
-        'users',
-        columns: ['id'],
-        where: 'ngo_id = ?',
-        whereArgs: [ngoId],
-      );
-      for (final user in users) {
+      for (final userId in await _db.userIdsForNgo(ngoId)) {
         await _db.addNotification(
-          userId: user['id']! as String,
+          userId: userId,
           title: active
               ? 'Partner account reactivated'
               : 'Partner account suspended',
@@ -458,45 +446,83 @@ class NgoRepository {
   }
 
   Future<void> updateRequest(NgoRequest request, {String? actorId}) async {
+    final rows = await _db.db.query(
+      'ngo_requests',
+      where: 'id = ?',
+      whereArgs: [request.id],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw const AppException('Request not found.');
+    }
+    final existing = NgoRequest.fromMap(rows.first);
+    if (existing.status == RequestStatus.closed) {
+      throw const AppException('A closed request cannot be changed.');
+    }
+    if (request.quantityRequested <= 0) {
+      throw const AppException('Quantity must be greater than zero.');
+    }
+    if (request.quantityFulfilled < 0 ||
+        request.quantityFulfilled > request.quantityRequested) {
+      throw const AppException(
+        'Fulfilled quantity must be between zero and the requested amount.',
+      );
+    }
+    if (request.quantityFulfilled < existing.quantityFulfilled) {
+      throw const AppException(
+        'Reserved items can only be released through their donation.',
+      );
+    }
+    if (request.status == RequestStatus.closed) {
+      throw const AppException('Use Close request to close a request.');
+    }
+
     var status = request.status;
     if (request.quantityFulfilled >= request.quantityRequested) {
       status = RequestStatus.fulfilled;
-    } else if (request.quantityFulfilled > 0 && status == RequestStatus.open) {
+    } else if (request.quantityFulfilled > 0) {
       status = RequestStatus.partiallyFulfilled;
+    } else {
+      status = RequestStatus.open;
     }
 
+    // Ownership, category and creation time are fixed once published. Keeping
+    // the stored pickup location when an update omits it stops an edit (or an
+    // administrator action) from blanking where the items should be collected.
     final updated = NgoRequest(
-      id: request.id,
-      ngoId: request.ngoId,
+      id: existing.id,
+      ngoId: existing.ngoId,
       title: request.title,
-      category: request.category,
+      category: existing.category,
       quantityRequested: request.quantityRequested,
       quantityFulfilled: request.quantityFulfilled,
       unit: request.unit,
       urgency: request.urgency,
       status: status,
       description: request.description,
-      pickupAddress: request.pickupAddress,
-      lat: request.lat,
-      lng: request.lng,
+      pickupAddress: request.pickupAddress.trim().isEmpty
+          ? existing.pickupAddress
+          : request.pickupAddress,
+      lat: request.lat ?? existing.lat,
+      lng: request.lng ?? existing.lng,
       neededBy: request.neededBy,
-      createdAt: request.createdAt,
+      createdAt: existing.createdAt,
       updatedAt: DateTime.now(),
     );
     await _db.db.update(
       'ngo_requests',
       updated.toMap(),
       where: 'id = ?',
-      whereArgs: [request.id],
+      whereArgs: [existing.id],
     );
     await _db.enqueueSync(
       entityType: 'ngo_request',
-      entityId: request.id,
+      entityId: existing.id,
       operation: 'upsert',
       payload: updated.toMap(),
     );
     if (updated.status == RequestStatus.fulfilled &&
-        request.status != RequestStatus.fulfilled) {
+        existing.status != RequestStatus.fulfilled) {
       await _db.startCategoryCooldown(
         ngoId: updated.ngoId,
         category: updated.category,
@@ -508,8 +534,8 @@ class NgoRepository {
       actorId: actorId,
       action: 'request.updated',
       entityType: 'ngo_request',
-      entityId: request.id,
-      details: '${request.title} was updated.',
+      entityId: existing.id,
+      details: '${updated.title} was updated.',
     );
     _db.notifyChanged();
   }
@@ -528,6 +554,14 @@ class NgoRepository {
       throw const AppException('Request not found.');
     }
     final request = NgoRequest.fromMap(rows.first);
+    if (request.status == RequestStatus.closed) {
+      throw const AppException('This request is already closed.');
+    }
+    if (request.status == RequestStatus.fulfilled) {
+      throw const AppException(
+        'A fulfilled request is already complete and cannot be closed.',
+      );
+    }
     await _db.db.transaction((txn) async {
       await txn.update(
         'ngo_requests',
